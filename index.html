@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#111827" />
-  <title>AI 비서실 · 피클 + 메타 뮤즈</title>
+  <title>AI 비서실 · 피클 + 메타 뮤즈 + 제미나이</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A2%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -15,7 +15,7 @@
         <span class="brand-emoji" aria-hidden="true">🏢</span>
         <span class="brand-text">
           <strong>AI 비서실</strong>
-          <small>피클 + 메타 뮤즈 자동 회의</small>
+          <small>피클 · 메타 뮤즈 · 제미나이 자동 회의</small>
         </span>
       </div>
       <div id="userbox" class="userbox hidden">
@@ -38,7 +38,7 @@
             <li><code>GOOGLE_CLIENT_ID</code> · Google Cloud OAuth 웹 클라이언트 ID</li>
             <li><code>RELAY_URL</code> · Render 릴레이 주소 (끝에 <code>/</code> 없이)</li>
           </ol>
-          <p class="dim">Render 환경변수 4개: <code>GOOGLE_CLIENT_ID</code>, <code>ALLOWED_EMAILS</code>, <code>ALLOWED_ORIGINS</code>(이 페이지 주소), <code>RELAY_SHARED_KEY</code>(에이전트만 사용)</p>
+          <p class="dim">Render 환경변수 5개: <code>GOOGLE_CLIENT_ID</code>, <code>ALLOWED_EMAILS</code>, <code>ALLOWED_ORIGINS</code>(이 페이지 주소), <code>RELAY_SHARED_KEY</code>(에이전트만 사용), <code>GEMINI_API_KEY</code>(제미나이·3자 회의)</p>
         </div>
         <div class="relay-status">
           <span id="relayDot" class="dot"></span>
@@ -73,7 +73,7 @@
           </div>
         </div>
         <div id="stream" class="stream" aria-live="polite"></div>
-        <p id="roomEmpty" class="empty">아직 대화가 없어요. 자동 회의를 켜고 주제를 보내면 피클과 뮤즈가 번갈아 답합니다.</p>
+        <p id="roomEmpty" class="empty">아직 대화가 없어요. 자동 회의를 켜고 주제를 보내면 메타 뮤즈·제미나이·피클이 차례로 답합니다.</p>
         <div id="undoBar" class="undo-bar hidden">
           <span>화면만 정리했어요 (서버 기록은 그대로)</span>
           <button id="undoBtn" class="ghost small" type="button">되돌리기</button>
@@ -88,6 +88,7 @@
             <select id="targetSelect">
               <option value="muse">메타 뮤즈</option>
               <option value="pickle">피클 AI</option>
+              <option value="gemini">✨ 제미나이</option>
             </select>
           </label>
           <div class="mode-switch" role="group" aria-label="질문 방식">
@@ -95,10 +96,24 @@
             <button id="modeMeeting" class="mode" type="button">🤝 자동 회의</button>
           </div>
         </div>
-        <div id="turnPills" class="pills hidden" role="group" aria-label="회의 턴 수">
-          <button class="pill" data-turns="4" type="button">4턴</button>
-          <button class="pill" data-turns="6" type="button">6턴</button>
-          <button class="pill" data-turns="8" type="button">8턴</button>
+        <div id="turnPills" class="meet-setup hidden">
+          <div class="meet-row" role="group" aria-label="회의 참여자">
+            <span class="field-label">참여</span>
+            <div class="mode-switch sub">
+              <button id="meetTrio" class="mode active" type="button">3자 (뮤즈·제미나이·피클)</button>
+              <button id="meetDuo" class="mode" type="button">2자 (뮤즈·피클)</button>
+            </div>
+          </div>
+          <div id="pillGroupTrio" class="pills" role="group" aria-label="3자 회의 턴 수">
+            <button class="pill" data-mode="trio" data-turns="3" type="button">3턴</button>
+            <button class="pill" data-mode="trio" data-turns="6" type="button">6턴</button>
+            <button class="pill" data-mode="trio" data-turns="9" type="button">9턴</button>
+          </div>
+          <div id="pillGroupDuo" class="pills hidden" role="group" aria-label="2자 회의 턴 수">
+            <button class="pill" data-mode="duo" data-turns="4" type="button">4턴</button>
+            <button class="pill" data-mode="duo" data-turns="6" type="button">6턴</button>
+            <button class="pill" data-mode="duo" data-turns="8" type="button">8턴</button>
+          </div>
         </div>
         <div class="composer-input">
           <textarea id="messageInput" rows="2" maxlength="4000" placeholder="하고 싶은 일을 한 문장으로 적어 주세요"></textarea>

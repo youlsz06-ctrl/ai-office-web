@@ -8,17 +8,23 @@
 
   const SESSION_KEY = "ai_office_session";
   const MODE_KEY = "ai_office_mode";
+  const MEET_KEY = "ai_office_meet_mode";
   const TURNS_KEY = "ai_office_turns";
+  const TURNS_TRIO_KEY = "ai_office_turns_trio";
 
   const POLL_OFFICE_MS = 25000;
   const POLL_ROOM_MS = 28000;
-  const ALLOWED_TURNS = [4, 6, 8];
+  /* 3자 회의(뮤즈·제미나이·피클)는 3·6·9턴, 2자 회의(뮤즈·피클)는 4·6·8턴. */
+  const TURN_CHOICES = { trio: [3, 6, 9], duo: [4, 6, 8] };
+  const DEFAULT_TURNS = { trio: 3, duo: 4 };
 
   const state = {
     session: null,
     tab: "office",
     mode: "single",
-    turns: 4,
+    meetMode: "trio",
+    turnsTrio: 3,
+    turnsDuo: 4,
     feed: [],
     hidden: new Set(),
     ackSent: new Set(),
@@ -84,9 +90,10 @@
   }
 
   function agentOf(item) {
-    return item && item.source === "pickle"
-      ? { key: "pickle", name: "피클 AI", emoji: "🥒" }
-      : { key: "muse", name: "메타 뮤즈", emoji: "🎼" };
+    const source = item && item.source;
+    if (source === "pickle") return { key: "pickle", name: "피클 AI", emoji: "🥒" };
+    if (source === "gemini") return { key: "gemini", name: "제미나이", emoji: "✨" };
+    return { key: "muse", name: "메타 뮤즈", emoji: "🎼" };
   }
 
   const HEADER_RE = /^\[자동 회의\s*(\d+)\s*\/\s*(\d+)\]\s*주제:\s*([\s\S]*)$/;
@@ -265,7 +272,10 @@
       if (!res.ok) throw new Error("bad");
       const data = await res.json();
       dot.className = "dot ok";
-      label.textContent = `릴레이 연결됨 · 대기 ${data.pending || 0}건`;
+      const parts = [`릴레이 연결됨 · 대기 ${data.pending || 0}건`];
+      if (data.config && data.config.gemini_api_key === false) parts.push("제미나이 키 미설정");
+      else if (data.config && data.config.gemini_api_key) parts.push("제미나이 준비됨");
+      label.textContent = parts.join(" · ");
     } catch (e) {
       dot.className = "dot bad";
       label.textContent = "릴레이에 닿지 않아요 (RELAY_URL 확인)";
@@ -386,6 +396,9 @@
         meta.appendChild(el("span", null, `${agentOf(item).emoji} ${agentOf(item).name}`));
         if (item.replied_at) meta.appendChild(el("span", null, formatTime(item.replied_at)));
         card.appendChild(meta);
+      } else if (item.error) {
+        card.appendChild(el("div", "card-wait error", `⚠️ ${item.error}`));
+        card.appendChild(retryButton(item));
       } else {
         card.appendChild(el("div", "card-wait", "⏳ 다음 답변을 기다려요 · 25초마다 확인"));
       }
@@ -404,11 +417,12 @@
     if (running.size) {
       banner.classList.remove("hidden");
       const first = Array.from(running.values())[0];
+      const kind = first.meeting_mode === "trio" ? "3자" : "2자";
       banner.appendChild(
         el(
           "span",
           null,
-          `🤝 진행 중인 자동 회의 ${running.size}건 · ${visibleText(first).slice(0, 18)} ${first.turn_index}/${first.max_turns}`
+          `🤝 진행 중인 ${kind} 자동 회의 ${running.size}건 · ${visibleText(first).slice(0, 18)} ${first.turn_index}/${first.max_turns}`
         )
       );
       const go = el("button", "ghost small", "채팅방 보기");
@@ -442,12 +456,39 @@
   }
 
   function relayBadge(item) {
+    const failed = item.status === "pending" && !!item.error;
     const waiting = item.status === "pending";
     const target = agentOf(item);
-    const label = waiting
-      ? `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name.replace(" ", "")}에게 전달 중`
-      : `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name} 답변 도착`;
-    return el("div", waiting ? "relay-badge wait" : "relay-badge", label);
+    let label;
+    if (failed) label = `⚠️ ${target.name} 응답 실패 · ${item.error}`;
+    else if (waiting) label = `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name.replace(" ", "")}에게 전달 중`;
+    else label = `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name} 답변 도착`;
+    const badge = el("div", failed ? "relay-badge fail" : waiting ? "relay-badge wait" : "relay-badge", label);
+    if (failed) badge.appendChild(retryButton(item));
+    return badge;
+  }
+
+  function retryButton(item) {
+    const btn = el("button", "ghost small", "다시 시도");
+    btn.type = "button";
+    btn.addEventListener("click", () => retryGemini(item.id));
+    return btn;
+  }
+
+  async function retryGemini(id) {
+    try {
+      await api("/api/muse-chat/gemini/retry", { method: "POST", body: { id: id } });
+      await refresh(true);
+    } catch (e) {
+      $("composerHint").textContent = `⚠️ ${e.message}`;
+    }
+  }
+
+  function errorRow(item) {
+    const row = el("div", "status-line error");
+    row.appendChild(el("span", null, `⚠️ ${item.error}`));
+    row.appendChild(retryButton(item));
+    return row;
   }
 
   function renderRoom() {
@@ -473,6 +514,8 @@
 
       if (item.reply) {
         stream.appendChild(bubbleRow(item, item.reply, agentOf(item).key));
+      } else if (item.error) {
+        stream.appendChild(errorRow(item));
       } else if (item.meeting_id && turn >= 2) {
         // 대기 중이면 배지가 상태를 이미 알려준다.
       } else {
@@ -487,56 +530,99 @@
 
   function applyComposerState() {
     let storedMode = null;
-    let storedTurns = null;
+    let storedMeet = null;
+    let storedTrio = null;
+    let storedDuo = null;
     try {
       storedMode = sessionStorage.getItem(MODE_KEY);
-      storedTurns = Number(sessionStorage.getItem(TURNS_KEY));
+      storedMeet = sessionStorage.getItem(MEET_KEY);
+      storedTrio = Number(sessionStorage.getItem(TURNS_TRIO_KEY));
+      storedDuo = Number(sessionStorage.getItem(TURNS_KEY));
     } catch (e) {
       /* noop */
     }
     state.mode = storedMode === "meeting" ? "meeting" : "single";
-    state.turns = ALLOWED_TURNS.indexOf(storedTurns) >= 0 ? storedTurns : 4;
+    state.meetMode = storedMeet === "duo" ? "duo" : "trio";
+    state.turnsTrio = TURN_CHOICES.trio.indexOf(storedTrio) >= 0 ? storedTrio : DEFAULT_TURNS.trio;
+    state.turnsDuo = TURN_CHOICES.duo.indexOf(storedDuo) >= 0 ? storedDuo : DEFAULT_TURNS.duo;
 
     $("modeSingle").classList.toggle("active", state.mode === "single");
     $("modeMeeting").classList.toggle("active", state.mode === "meeting");
     $("turnPills").classList.toggle("hidden", state.mode !== "meeting");
+    $("meetTrio").classList.toggle("active", state.meetMode === "trio");
+    $("meetDuo").classList.toggle("active", state.meetMode === "duo");
+    $("pillGroupTrio").classList.toggle("hidden", state.meetMode !== "trio");
+    $("pillGroupDuo").classList.toggle("hidden", state.meetMode !== "duo");
     document.querySelectorAll(".pill").forEach((pill) => {
-      pill.classList.toggle("active", Number(pill.dataset.turns) === state.turns);
+      const pillMode = pill.dataset.mode || "duo";
+      const on = pillMode === state.meetMode && Number(pill.dataset.turns) === turnsFor(pillMode);
+      pill.classList.toggle("active", on);
     });
     updateComposerCopy();
+  }
+
+  function turnsFor(mode) {
+    return mode === "trio" ? state.turnsTrio : state.turnsDuo;
+  }
+
+  function currentTurns() {
+    return turnsFor(state.meetMode);
+  }
+
+  function targetName() {
+    const value = $("targetSelect").value;
+    if (value === "pickle") return "피클 AI";
+    if (value === "gemini") return "제미나이";
+    return "메타 뮤즈";
   }
 
   function updateComposerCopy() {
     const input = $("messageInput");
     const hint = $("composerHint");
-    const targetName = $("targetSelect").value === "pickle" ? "피클 AI" : "메타 뮤즈";
+    const name = targetName();
     if (state.mode === "meeting") {
-      input.placeholder = `${state.turns}턴 회의 주제를 입력하세요 (예: 12월 가족여행 준비)`;
-      hint.textContent = `🤝 ${state.turns}턴 자동 회의 · ${targetName}부터 시작해 두 AI가 번갈아 답해요. 마지막 턴 답변이 오면 끝.`;
+      const turns = currentTurns();
+      input.placeholder = `${turns}턴 회의 주제를 입력하세요 (예: 12월 가족여행 준비)`;
+      if (state.meetMode === "trio") {
+        hint.textContent = `🤝 ${turns}턴 3자 회의 · 메타 뮤즈 → 제미나이 → 피클 순서로 답해요. 마지막 턴 답변이 오면 끝.`;
+      } else {
+        hint.textContent = `↔ ${turns}턴 2자 회의 · ${name}부터 시작해 메타 뮤즈와 피클이 번갈아 답해요.`;
+      }
     } else {
       input.placeholder = "하고 싶은 일을 한 문장으로 적어 주세요";
-      hint.textContent = `💬 1회 질문 · ${targetName}에게 한 번만 물어봐요.`;
+      hint.textContent = `💬 1회 질문 · ${name}에게 한 번만 물어봐요.`;
+    }
+  }
+
+  function persistComposer() {
+    try {
+      sessionStorage.setItem(MODE_KEY, state.mode);
+      sessionStorage.setItem(MEET_KEY, state.meetMode);
+      sessionStorage.setItem(TURNS_KEY, String(state.turnsDuo));
+      sessionStorage.setItem(TURNS_TRIO_KEY, String(state.turnsTrio));
+    } catch (e) {
+      /* noop */
     }
   }
 
   function setMode(mode) {
     state.mode = mode === "meeting" ? "meeting" : "single";
-    try {
-      sessionStorage.setItem(MODE_KEY, state.mode);
-      sessionStorage.setItem(TURNS_KEY, String(state.turns));
-    } catch (e) {
-      /* noop */
-    }
+    persistComposer();
+    applyComposerState();
+  }
+
+  function setMeetMode(mode) {
+    state.meetMode = mode === "duo" ? "duo" : "trio";
+    persistComposer();
     applyComposerState();
   }
 
   function setTurns(turns) {
-    state.turns = ALLOWED_TURNS.indexOf(turns) >= 0 ? turns : 4;
-    try {
-      sessionStorage.setItem(TURNS_KEY, String(state.turns));
-    } catch (e) {
-      /* noop */
-    }
+    const list = TURN_CHOICES[state.meetMode];
+    const value = list.indexOf(turns) >= 0 ? turns : DEFAULT_TURNS[state.meetMode];
+    if (state.meetMode === "trio") state.turnsTrio = value;
+    else state.turnsDuo = value;
+    persistComposer();
     applyComposerState();
   }
 
@@ -548,16 +634,18 @@
       input.focus();
       return;
     }
-    const turns = state.mode === "meeting" ? state.turns : 1;
+    const turns = state.mode === "meeting" ? currentTurns() : 1;
+    const payload = {
+      message,
+      target: $("targetSelect").value,
+      meeting_turns: turns,
+    };
+    if (turns > 1) payload.meeting_mode = state.meetMode;
     $("sendBtn").disabled = true;
     try {
       await api("/api/muse-chat/send", {
         method: "POST",
-        body: {
-          message,
-          target: $("targetSelect").value,
-          meeting_turns: turns,
-        },
+        body: payload,
       });
       input.value = "";
       if (turns > 1) setTab("room");
@@ -581,6 +669,8 @@
 
     $("modeSingle").addEventListener("click", () => setMode("single"));
     $("modeMeeting").addEventListener("click", () => setMode("meeting"));
+    $("meetTrio").addEventListener("click", () => setMeetMode("trio"));
+    $("meetDuo").addEventListener("click", () => setMeetMode("duo"));
     document.querySelectorAll(".pill").forEach((pill) => {
       pill.addEventListener("click", () => setTurns(Number(pill.dataset.turns)));
     });

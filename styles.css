@@ -6,6 +6,8 @@
   --pickle-ink: #14413a;
   --muse: #e2dbff;
   --muse-ink: #2e2352;
+  --gemini: #d7ebff;
+  --gemini-ink: #103a5e;
   --bg: #f4f5f7;
   --card: #ffffff;
   --line: #e4e6eb;
@@ -156,7 +158,9 @@ html, body {
 }
 .card-reply.muse { border-left-color: var(--muse); }
 .card-reply.pickle { border-left-color: var(--pickle); }
+.card-reply.gemini { border-left-color: var(--gemini); }
 .card-wait { margin-top: 10px; font-size: 12px; color: #b54708; }
+.card-wait.error { color: #b42318; }
 
 /* 상태 배지 */
 .chip {
@@ -191,6 +195,7 @@ html, body {
 .avatar.me { background: var(--me); border-color: #e9d200; }
 .avatar.pickle { background: var(--pickle); border-color: #a9e3d0; }
 .avatar.muse { background: var(--muse); border-color: #cbbdf7; }
+.avatar.gemini { background: var(--gemini); border-color: #a9d2f5; }
 .bubble-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 78%; }
 .msg-row.me .bubble-wrap { align-items: flex-end; }
 .bubble-name { font-size: 10.5px; color: var(--dim); padding: 0 4px; }
@@ -206,6 +211,7 @@ html, body {
 .bubble.me { background: var(--me); color: var(--me-ink); border-bottom-right-radius: 5px; }
 .bubble.pickle { background: var(--pickle); color: var(--pickle-ink); border-bottom-left-radius: 5px; }
 .bubble.muse { background: var(--muse); color: var(--muse-ink); border-bottom-left-radius: 5px; }
+.bubble.gemini { background: var(--gemini); color: var(--gemini-ink); border-bottom-left-radius: 5px; }
 .bubble-meta { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 10.5px; color: var(--dim); }
 
 /* 가운데 한 줄 배지 (2턴 이후 중계문) */
@@ -225,7 +231,25 @@ html, body {
   text-align: center;
 }
 .relay-badge.wait { color: #93540a; background: #fff4dc; border-color: #f7d08a; }
+.relay-badge.fail {
+  color: #b42318;
+  background: #fff1f0;
+  border-color: #f5b5b0;
+  flex-wrap: wrap;
+  border-radius: 14px;
+  text-align: left;
+}
+.relay-badge.fail button { flex: 0 0 auto; }
+.relay-badge .ghost.small { border-color: currentColor; color: inherit; }
 .status-line { align-self: flex-start; font-size: 11.5px; color: #b54708; padding: 0 4px 2px 42px; }
+.status-line.error {
+  color: #b42318;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.status-line.error button { border-color: #f5b5b0; color: #b42318; }
 
 .meeting-banner {
   background: #f1edff;
@@ -301,6 +325,19 @@ select#targetSelect {
   white-space: nowrap;
 }
 .mode.active { background: #111827; color: #fff; }
+.pills-wrap { display: block; }
+.meet-setup { margin-bottom: 8px; }
+.meet-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.mode-switch.sub { margin-left: 0; background: transparent; padding: 0; gap: 6px; }
+.mode-switch.sub .mode {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--dim);
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+}
+.mode-switch.sub .mode.active { background: #efe9ff; border-color: #b9a6f2; color: #4b2fa8; }
 .pills { display: flex; gap: 6px; margin-bottom: 8px; }
 .pill {
   border: 1px solid var(--line);
