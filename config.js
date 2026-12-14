@@ -7,6 +7,6 @@
  *   RELAY_URL        : https://<서비스 이름>.onrender.com  (끝에 / 없이)
  */
 window.AI_OFFICE_CONFIG = {
-  GOOGLE_CLIENT_ID: "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
-  RELAY_URL: "https://YOUR-RELAY-SERVICE.onrender.com"
+  GOOGLE_CLIENT_ID: "347944873027-1obrvsuvh7743b1b6hrlkoneang0au1a.apps.googleusercontent.com",
+  RELAY_URL: "https://ai-office-relay-zdri.onrender.com"
 };
