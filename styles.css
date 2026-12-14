@@ -110,7 +110,7 @@ html, body {
 .dot.bad { background: #f04438; }
 
 /* 본문 */
-.main { flex: 1; display: flex; flex-direction: column; padding-bottom: calc(150px + var(--safe-bottom)); }
+.main { flex: 1; display: flex; flex-direction: column; padding-bottom: calc(var(--composer-h, 150px) + 12px + var(--safe-bottom)); }
 .tabs { display: flex; gap: 6px; padding: 10px 12px 0; position: sticky; top: 52px; z-index: 15; background: var(--bg); }
 .tab {
   flex: 1;
@@ -268,7 +268,7 @@ html, body {
 
 .undo-bar {
   position: sticky;
-  bottom: calc(158px + var(--safe-bottom));
+  bottom: calc(var(--composer-h, 150px) + 8px + var(--safe-bottom));
   margin: 8px 0;
   background: #111827;
   color: #fff;

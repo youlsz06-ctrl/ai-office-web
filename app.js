@@ -355,6 +355,17 @@
 
   /* ---------------- 렌더 ---------------- */
 
+  /* 입력창 높이가 바뀌면(회의 설정 줄 추가 등) 본문 아래 여백도 같이 맞춘다. */
+  function syncComposerHeight() {
+    if (typeof document.querySelector !== "function") return;
+    const composer = document.querySelector(".composer");
+    const root = document.documentElement;
+    if (!composer || !root || !root.style || typeof root.style.setProperty !== "function") return;
+    if (typeof composer.getBoundingClientRect !== "function") return;
+    const height = Math.ceil(composer.getBoundingClientRect().height || 0);
+    if (height > 0) root.style.setProperty("--composer-h", `${height}px`);
+  }
+
   function render() {
     renderOffice();
     renderRoom();
@@ -559,6 +570,7 @@
       pill.classList.toggle("active", on);
     });
     updateComposerCopy();
+    syncComposerHeight();
   }
 
   function turnsFor(mode) {
@@ -698,7 +710,13 @@
         refresh(true);
         startPolling();
       }
+      syncComposerHeight();
     });
+
+    if (window.addEventListener) {
+      window.addEventListener("resize", syncComposerHeight);
+      window.addEventListener("orientationchange", syncComposerHeight);
+    }
   }
 
   /* ---------------- 시작 ---------------- */
@@ -724,6 +742,7 @@
     state.session = loadSession();
     if (state.session) showApp();
     else showLogin("");
+    setTimeout(syncComposerHeight, 300);
   }
 
   if (document.readyState === "loading") {
