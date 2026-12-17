@@ -8,6 +8,8 @@
   --muse-ink: #2e2352;
   --gemini: #d7ebff;
   --gemini-ink: #103a5e;
+  --claude: #ffe4cf;
+  --claude-ink: #5a2604;
   --bg: #f4f5f7;
   --card: #ffffff;
   --line: #e4e6eb;
@@ -159,6 +161,7 @@ html, body {
 .card-reply.muse { border-left-color: var(--muse); }
 .card-reply.pickle { border-left-color: var(--pickle); }
 .card-reply.gemini { border-left-color: var(--gemini); }
+.card-reply.claude { border-left-color: var(--claude); }
 .card-wait { margin-top: 10px; font-size: 12px; color: #b54708; }
 .card-wait.error { color: #b42318; }
 
@@ -196,6 +199,7 @@ html, body {
 .avatar.pickle { background: var(--pickle); border-color: #a9e3d0; }
 .avatar.muse { background: var(--muse); border-color: #cbbdf7; }
 .avatar.gemini { background: var(--gemini); border-color: #a9d2f5; }
+.avatar.claude { background: var(--claude); border-color: #f5c39b; }
 .bubble-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 78%; }
 .msg-row.me .bubble-wrap { align-items: flex-end; }
 .bubble-name { font-size: 10.5px; color: var(--dim); padding: 0 4px; }
@@ -212,6 +216,7 @@ html, body {
 .bubble.pickle { background: var(--pickle); color: var(--pickle-ink); border-bottom-left-radius: 5px; }
 .bubble.muse { background: var(--muse); color: var(--muse-ink); border-bottom-left-radius: 5px; }
 .bubble.gemini { background: var(--gemini); color: var(--gemini-ink); border-bottom-left-radius: 5px; }
+.bubble.claude { background: var(--claude); color: var(--claude-ink); border-bottom-left-radius: 5px; }
 .bubble-meta { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 10.5px; color: var(--dim); }
 
 /* 가운데 한 줄 배지 (2턴 이후 중계문) */
