@@ -11,21 +11,19 @@
   const MEET_KEY = "ai_office_meet_mode";
   const TURNS_KEY = "ai_office_turns";
   const TURNS_TRIO_KEY = "ai_office_turns_trio";
-  const TURNS_QUARTET_KEY = "ai_office_turns_quartet";
 
   const POLL_OFFICE_MS = 25000;
   const POLL_ROOM_MS = 28000;
-  /* 4자 회의(뮤즈·제미나이·클로드·피클)는 4·8·12턴, 3자는 3·6·9턴, 2자는 4·6·8턴. */
-  const TURN_CHOICES = { quartet: [4, 8, 12], trio: [3, 6, 9], duo: [4, 6, 8] };
-  const DEFAULT_TURNS = { quartet: 4, trio: 3, duo: 4 };
-  const MEET_MODES = ["quartet", "trio", "duo"];
+  /* 3자 회의(메타 뮤즈·제미나이·피클)는 3·6·9턴, 2자는 4·6·8턴. 3자 회의가 기본. */
+  const TURN_CHOICES = { trio: [3, 6, 9], duo: [4, 6, 8] };
+  const DEFAULT_TURNS = { trio: 3, duo: 4 };
+  const MEET_MODES = ["trio", "duo"];
 
   const state = {
     session: null,
     tab: "office",
     mode: "single",
-    meetMode: "quartet",
-    turnsQuartet: 4,
+    meetMode: "trio",
     turnsTrio: 3,
     turnsDuo: 4,
     feed: [],
@@ -96,7 +94,8 @@
     const source = item && item.source;
     if (source === "pickle") return { key: "pickle", name: "피클 AI", emoji: "🥒" };
     if (source === "gemini") return { key: "gemini", name: "제미나이", emoji: "✨" };
-    if (source === "claude") return { key: "claude", name: "클로드 듀엣", emoji: "🧡" };
+    /* 옛 4자 회의 기록이 남아 있어도 이름이 틀리지 않게 표시만 해준다(고를 수는 없음). */
+    if (source === "claude") return { key: "claude", name: "클로드", emoji: "🧡" };
     return { key: "muse", name: "메타 뮤즈", emoji: "🎼" };
   }
 
@@ -279,7 +278,6 @@
       const parts = [`릴레이 연결됨 · 대기 ${data.pending || 0}건`];
       if (data.config && data.config.gemini_api_key === false) parts.push("제미나이 키 미설정");
       else if (data.config && data.config.gemini_api_key) parts.push("제미나이 준비됨");
-      if (typeof data.pending_claude === "number" && data.pending_claude > 0) parts.push(`클로드 차례 ${data.pending_claude}건`);
       label.textContent = parts.join(" · ");
     } catch (e) {
       dot.className = "dot bad";
@@ -433,7 +431,8 @@
     if (running.size) {
       banner.classList.remove("hidden");
       const first = Array.from(running.values())[0];
-      const kind = { quartet: "4자", trio: "3자", duo: "2자" }[first.meeting_mode] || "2자";
+      /* 옛 4자 회의 기록은 '4자'로 표시(새 회의는 3자·2자만). */
+      const kind = { quartet: "4자", trio: "3자", duo: "2자" }[first.meeting_mode] || "3자";
       banner.appendChild(
         el(
           "span",
@@ -477,8 +476,6 @@
     const target = agentOf(item);
     let label;
     if (failed) label = `⚠️ ${target.name} 응답 실패 · ${item.error}`;
-    else if (waiting && target.key === "claude")
-      label = `🤝 회의 ${item.turn_index}/${item.max_turns} · 🧡 클로드 듀엣 차례 (켜져 있으면 곧 답해요)`;
     else if (waiting) label = `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name.replace(" ", "")}에게 전달 중`;
     else label = `🤝 회의 ${item.turn_index}/${item.max_turns} · ${target.name} 답변 도착`;
     const badge = el("div", failed ? "relay-badge fail" : waiting ? "relay-badge wait" : "relay-badge", label);
@@ -549,31 +546,26 @@
   function applyComposerState() {
     let storedMode = null;
     let storedMeet = null;
-    let storedQuartet = null;
     let storedTrio = null;
     let storedDuo = null;
     try {
       storedMode = sessionStorage.getItem(MODE_KEY);
       storedMeet = sessionStorage.getItem(MEET_KEY);
-      storedQuartet = Number(sessionStorage.getItem(TURNS_QUARTET_KEY));
       storedTrio = Number(sessionStorage.getItem(TURNS_TRIO_KEY));
       storedDuo = Number(sessionStorage.getItem(TURNS_KEY));
     } catch (e) {
       /* noop */
     }
     state.mode = storedMode === "meeting" ? "meeting" : "single";
-    state.meetMode = MEET_MODES.indexOf(storedMeet) >= 0 ? storedMeet : "quartet";
-    state.turnsQuartet = TURN_CHOICES.quartet.indexOf(storedQuartet) >= 0 ? storedQuartet : DEFAULT_TURNS.quartet;
+    state.meetMode = MEET_MODES.indexOf(storedMeet) >= 0 ? storedMeet : "trio";
     state.turnsTrio = TURN_CHOICES.trio.indexOf(storedTrio) >= 0 ? storedTrio : DEFAULT_TURNS.trio;
     state.turnsDuo = TURN_CHOICES.duo.indexOf(storedDuo) >= 0 ? storedDuo : DEFAULT_TURNS.duo;
 
     $("modeSingle").classList.toggle("active", state.mode === "single");
     $("modeMeeting").classList.toggle("active", state.mode === "meeting");
     $("turnPills").classList.toggle("hidden", state.mode !== "meeting");
-    $("meetQuartet").classList.toggle("active", state.meetMode === "quartet");
     $("meetTrio").classList.toggle("active", state.meetMode === "trio");
     $("meetDuo").classList.toggle("active", state.meetMode === "duo");
-    $("pillGroupQuartet").classList.toggle("hidden", state.meetMode !== "quartet");
     $("pillGroupTrio").classList.toggle("hidden", state.meetMode !== "trio");
     $("pillGroupDuo").classList.toggle("hidden", state.meetMode !== "duo");
     document.querySelectorAll(".pill").forEach((pill) => {
@@ -586,8 +578,7 @@
   }
 
   function turnsFor(mode) {
-    if (mode === "quartet") return state.turnsQuartet;
-    return mode === "trio" ? state.turnsTrio : state.turnsDuo;
+    return mode === "duo" ? state.turnsDuo : state.turnsTrio;
   }
 
   function currentTurns() {
@@ -598,7 +589,6 @@
     const value = $("targetSelect").value;
     if (value === "pickle") return "피클 AI";
     if (value === "gemini") return "제미나이";
-    if (value === "claude") return "클로드 듀엣";
     return "메타 뮤즈";
   }
 
@@ -609,9 +599,7 @@
     if (state.mode === "meeting") {
       const turns = currentTurns();
       input.placeholder = `${turns}턴 회의 주제를 입력하세요 (예: 12월 가족여행 준비)`;
-      if (state.meetMode === "quartet") {
-        hint.textContent = `🤝 ${turns}턴 4자 회의 · 메타 뮤즈 → 제미나이 → 클로드 → 피클 순서로 답해요. 클로드 듀엣이 켜져 있어야 3번째 턴이 이어져요.`;
-      } else if (state.meetMode === "trio") {
+      if (state.meetMode === "trio") {
         hint.textContent = `🤝 ${turns}턴 3자 회의 · 메타 뮤즈 → 제미나이 → 피클 순서로 답해요. 마지막 턴 답변이 오면 끝.`;
       } else {
         hint.textContent = `↔ ${turns}턴 2자 회의 · ${name}부터 시작해 메타 뮤즈와 피클이 번갈아 답해요.`;
@@ -628,7 +616,6 @@
       sessionStorage.setItem(MEET_KEY, state.meetMode);
       sessionStorage.setItem(TURNS_KEY, String(state.turnsDuo));
       sessionStorage.setItem(TURNS_TRIO_KEY, String(state.turnsTrio));
-      sessionStorage.setItem(TURNS_QUARTET_KEY, String(state.turnsQuartet));
     } catch (e) {
       /* noop */
     }
@@ -641,7 +628,7 @@
   }
 
   function setMeetMode(mode) {
-    state.meetMode = MEET_MODES.indexOf(mode) >= 0 ? mode : "quartet";
+    state.meetMode = MEET_MODES.indexOf(mode) >= 0 ? mode : "trio";
     persistComposer();
     applyComposerState();
   }
@@ -649,8 +636,7 @@
   function setTurns(turns) {
     const list = TURN_CHOICES[state.meetMode];
     const value = list.indexOf(turns) >= 0 ? turns : DEFAULT_TURNS[state.meetMode];
-    if (state.meetMode === "quartet") state.turnsQuartet = value;
-    else if (state.meetMode === "trio") state.turnsTrio = value;
+    if (state.meetMode === "trio") state.turnsTrio = value;
     else state.turnsDuo = value;
     persistComposer();
     applyComposerState();
@@ -699,7 +685,6 @@
 
     $("modeSingle").addEventListener("click", () => setMode("single"));
     $("modeMeeting").addEventListener("click", () => setMode("meeting"));
-    $("meetQuartet").addEventListener("click", () => setMeetMode("quartet"));
     $("meetTrio").addEventListener("click", () => setMeetMode("trio"));
     $("meetDuo").addEventListener("click", () => setMeetMode("duo"));
     document.querySelectorAll(".pill").forEach((pill) => {
