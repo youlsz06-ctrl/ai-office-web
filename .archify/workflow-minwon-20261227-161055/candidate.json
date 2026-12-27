@@ -1,0 +1,266 @@
+{
+ "schema_version": 2,
+ "diagram_type": "workflow",
+ "layout": {
+  "mode": "auto"
+ },
+ "meta": {
+  "title": "민원 처리 절차",
+  "subtitle": "법정민원 기준: 접수부터 통지, 이의신청까지",
+  "output": ".archify/workflow-minwon-20261227-161055/minwon.html",
+  "quality_profile": "showcase",
+  "legend": {
+   "entries": {
+    "external": {
+     "label": "민원인"
+    },
+    "frontend": {
+     "label": "접수 창구"
+    },
+    "backend": {
+     "label": "처리 부서"
+    },
+    "messagebus": {
+     "label": "보완·이송"
+    },
+    "security": {
+     "label": "거부·불복"
+    }
+   }
+  }
+ },
+ "lanes": [
+  {
+   "id": "c",
+   "label": "민원인"
+  },
+  {
+   "id": "r",
+   "label": "접수 창구"
+  },
+  {
+   "id": "p",
+   "label": "처리 부서"
+  },
+  {
+   "id": "x",
+   "label": "거부·불복",
+   "variant": "exception"
+  }
+ ],
+ "mainPath": [
+  "apply",
+  "receive",
+  "check",
+  "review",
+  "decide",
+  "notify",
+  "done"
+ ],
+ "nodes": [
+  {
+   "id": "apply",
+   "lane": "c",
+   "type": "external",
+   "label": "민원 신청",
+   "sublabel": "방문·우편·온라인"
+  },
+  {
+   "id": "receive",
+   "lane": "r",
+   "type": "frontend",
+   "label": "민원 접수",
+   "sublabel": "접수증 교부"
+  },
+  {
+   "id": "transfer",
+   "lane": "r",
+   "type": "messagebus",
+   "label": "소관 기관 이송",
+   "sublabel": "민원인에게 안내"
+  },
+  {
+   "id": "check",
+   "lane": "p",
+   "type": "backend",
+   "label": "서류 확인",
+   "sublabel": "소관·구비서류"
+  },
+  {
+   "id": "fix",
+   "lane": "c",
+   "type": "messagebus",
+   "label": "서류 보완",
+   "sublabel": "기간 내 제출"
+  },
+  {
+   "id": "review",
+   "lane": "p",
+   "type": "backend",
+   "label": "검토·협의",
+   "sublabel": "현장 확인 포함"
+  },
+  {
+   "id": "decide",
+   "lane": "p",
+   "type": "backend",
+   "label": "처리 결정",
+   "sublabel": "처리기간 이내"
+  },
+  {
+   "id": "notify",
+   "lane": "p",
+   "type": "backend",
+   "label": "결과 통지",
+   "sublabel": "처리 내용 안내"
+  },
+  {
+   "id": "done",
+   "lane": "c",
+   "type": "external",
+   "label": "결과 수령",
+   "sublabel": "절차 종료"
+  },
+  {
+   "id": "reject",
+   "lane": "x",
+   "type": "security",
+   "label": "거부 통지",
+   "sublabel": "사유·구제절차"
+  },
+  {
+   "id": "appeal",
+   "lane": "x",
+   "type": "security",
+   "label": "이의신청",
+   "sublabel": "60일 이내"
+  },
+  {
+   "id": "redecide",
+   "lane": "x",
+   "type": "security",
+   "label": "이의신청 결정",
+   "sublabel": "10일 이내"
+  }
+ ],
+ "edges": [
+  {
+   "id": "apply-receive",
+   "from": "apply",
+   "to": "receive",
+   "label": "신청",
+   "variant": "emphasis"
+  },
+  {
+   "id": "receive-check",
+   "from": "receive",
+   "to": "check",
+   "label": "배부",
+   "variant": "emphasis"
+  },
+  {
+   "id": "check-review",
+   "from": "check",
+   "to": "review",
+   "label": "적합",
+   "variant": "emphasis"
+  },
+  {
+   "id": "review-decide",
+   "from": "review",
+   "to": "decide",
+   "label": "검토 완료",
+   "variant": "emphasis"
+  },
+  {
+   "id": "decide-notify",
+   "from": "decide",
+   "to": "notify",
+   "label": "인용",
+   "variant": "emphasis"
+  },
+  {
+   "id": "notify-done",
+   "from": "notify",
+   "to": "done",
+   "label": "통지",
+   "variant": "emphasis"
+  },
+  {
+   "id": "check-transfer",
+   "from": "check",
+   "to": "transfer",
+   "label": "소관 아님",
+   "variant": "dashed",
+   "role": "branch"
+  },
+  {
+   "id": "check-fix",
+   "from": "check",
+   "to": "fix",
+   "label": "보완 요구",
+   "variant": "dashed",
+   "role": "branch"
+  },
+  {
+   "id": "fix-check",
+   "from": "fix",
+   "to": "check",
+   "label": "보완 제출",
+   "variant": "dashed",
+   "role": "return"
+  },
+  {
+   "id": "decide-reject",
+   "from": "decide",
+   "to": "reject",
+   "label": "거부",
+   "variant": "security",
+   "role": "error"
+  },
+  {
+   "id": "reject-appeal",
+   "from": "reject",
+   "to": "appeal",
+   "label": "불복",
+   "variant": "security",
+   "role": "error"
+  },
+  {
+   "id": "appeal-redecide",
+   "from": "appeal",
+   "to": "redecide",
+   "label": "심사",
+   "variant": "security",
+   "role": "error"
+  },
+  {
+   "id": "redecide-notify",
+   "from": "redecide",
+   "to": "notify",
+   "label": "인용 시",
+   "variant": "dashed",
+   "role": "return"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "주요 기한 (법령 원문 대조 필요)",
+   "items": [
+    "보완 요구: 접수 후 8근무시간 이내",
+    "이의신청: 거부처분을 받은 날부터 60일 이내",
+    "이의신청 결정: 10일 이내, 부득이하면 10일 범위 연장"
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "함께 알아둘 점",
+   "items": [
+    "이의신청과 별개로 행정심판·행정소송 가능",
+    "처리기간은 민원 종류마다 다름",
+    "처리기간 연장 요건은 2026.5.6. 개정 시행령 확인"
+   ]
+  }
+ ]
+}
