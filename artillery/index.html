@@ -10,7 +10,12 @@
 html,body{height:100%;overflow:hidden;background:#141a2e;color:#f4f1e6;font:14px/1.4 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;user-select:none;-webkit-user-select:none}
 body{display:flex;flex-direction:column}
 #wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
-canvas{max-width:100%;max-height:100%;aspect-ratio:2/1;width:100%;object-fit:contain;touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+body.wide #panel{padding:4px;gap:4px}body.wide #panel button{padding:5px 8px;font-size:13px}
+#view{display:flex;gap:4px}
+#shells button{white-space:nowrap}
+@media(max-width:600px){#shells{display:grid;grid-template-columns:repeat(3,1fr);width:100%}}
+.levels{display:flex;gap:6px}#menu .levels button{width:90px}
 #panel{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:8px;background:#222a45}
 button{font:inherit;color:inherit;background:#34406a;border:1px solid #7d8ac0;border-radius:8px;padding:8px 12px;cursor:pointer;touch-action:none}
 button.on{background:#e0a030;color:#222;border-color:#ffd37a}
@@ -25,13 +30,14 @@ button:disabled{opacity:.4;cursor:default}
 </head>
 <body>
 <div id="wrap">
-  <canvas id="c" width="1000" height="500"></canvas>
+  <canvas id="c"></canvas>
   <div id="menu">
     <h1 id="mt">언덕 포격전</h1>
     <p id="mp">각도와 힘을 맞추고 바람을 계산해 상대 전차를 부수십시오.</p>
+    <div class="levels"><button data-l="0">쉬움</button><button data-l="1">보통</button><button data-l="2">어려움</button></div>
     <button id="m1">컴퓨터와 대결</button>
     <button id="m2">2인 대결 (번갈아 조작)</button>
-    <p style="font-size:12px;opacity:.75">←→ 각도 · ↑↓ 힘 · A/D 이동 · 1~3 포탄 · Space 발사</p>
+    <p style="font-size:12px;opacity:.75">←→ 각도 · ↑↓ 힘 · A/D 이동 · 1~6 포탄 · Space 발사 · Z 확대 · F 전체 화면</p>
   </div>
 </div>
 <div id="panel">
@@ -40,18 +46,31 @@ button:disabled{opacity:.4;cursor:default}
   <div class="group"><button data-k="pd">−</button><span class="val" id="pv"></span><button data-k="pu">＋</button></div>
   <div class="group" id="shells"></div>
   <button id="fire">발사</button>
+  <div id="view"><button id="zoom">확대</button><button id="full">전체 화면</button></div>
 </div>
 <script>
 (() => {
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
 const W = 1000, H = 500, GRAV = 220;
-// dmg: max damage, r: blast radius, n: ammo, split: fragments at apex
+// dmg: max damage, r: blast radius, n: ammo (-1 = unlimited), split: fragments at apex,
+// burst: shells per shot, bounce: ground bounces, dig: depth of the shaft below the blast
 const SHELLS = [
-  { name: '철구탄', dmg: 34, r: 34, n: Infinity },
+  { name: '철구탄', dmg: 34, r: 34, n: -1 },
   { name: '산탄', dmg: 18, r: 24, n: 3, split: 3 },
   { name: '대지탄', dmg: 48, r: 56, n: 2 },
+  { name: '연발탄', dmg: 16, r: 22, n: 2, burst: 3 },
+  { name: '튕김탄', dmg: 42, r: 34, n: 2, bounce: 1 },
+  { name: '굴착탄', dmg: 26, r: 26, n: 2, dig: 80 },
 ];
+// Computer aim error: starting size, shrink per turn, smallest
+const LEVELS = [
+  { name: '쉬움', err: 16, shrink: .85, min: 7 },
+  { name: '보통', err: 9, shrink: .65, min: 2 },
+  { name: '어려움', err: 4, shrink: .5, min: .3 },
+];
+let level = 1, zoomed = null, camX = 500;
+try { const v = localStorage.getItem('level'); if (v !== null && LEVELS[v]) level = +v; } catch (e) {}
 let ground, tanks, turn, wind, shots, booms, state = 'menu', cpu = true, held = {}, aimLast = null, wait = 0, ac;
 
 function beep(f, d, type = 'square', v = .08, to = f) {
@@ -70,7 +89,7 @@ function newGame(vsCpu) {
   ground = Array.from({ length: W }, (_, x) => 350 + Math.sin(x / 130 + p[0]) * 55 + Math.sin(x / 57 + p[1]) * 24 + Math.sin(x / 23 + p[2]) * 6);
   tanks = [[120, '#5ec27a', '초록'], [880, '#e56b5d', '빨강']].map(([x, color, name], i) => (
     { x, y: gy(x), color, name, hp: 100, angle: i ? 135 : 45, power: 55, shell: 0, ammo: SHELLS.map(s => s.n), fuel: 80 }));
-  if (cpu) tanks[1].name = '컴퓨터';
+  if (cpu) tanks[1].name = '컴퓨터(' + LEVELS[level].name + ')';
   turn = 0; shots = []; booms = []; held = {}; aimLast = null;
   $('menu').style.display = 'none';
   startTurn();
@@ -93,7 +112,7 @@ function ui() {
   $('shells').innerHTML = '';
   SHELLS.forEach((s, i) => {
     const b = document.createElement('button');
-    b.textContent = s.name + (s.n === Infinity ? '' : ' ×' + t.ammo[i]);
+    b.textContent = s.name + (s.n < 0 ? '' : ' ×' + t.ammo[i]);
     b.className = i === t.shell ? 'on' : '';
     b.disabled = !on || !t.ammo[i];
     b.onclick = () => { pick(i); };
@@ -109,8 +128,9 @@ const velocity = (a, power) => ({ vx: Math.cos(a) * power * 5.2, vy: -Math.sin(a
 function fire() {
   if (state !== 'aim') return;
   const t = tanks[turn], m = muzzle(t), s = SHELLS[t.shell];
-  t.ammo[t.shell]--;
-  shots = [{ x: m.x, y: m.y, ...velocity(m.a, t.power), s, split: s.split, trail: [] }];
+  if (t.ammo[t.shell] > 0) t.ammo[t.shell]--;
+  const n = s.burst || 1;
+  shots = Array.from({ length: n }, (_, i) => ({ x: m.x, y: m.y, ...velocity(m.a, t.power * (1 + (i - (n - 1) / 2) * .045)), s, split: s.split, bounce: s.bounce || 0, trail: [] }));
   state = 'fly'; held = {}; ui(); beep(180, .25, 'sawtooth', .18, 50);
 }
 
@@ -121,6 +141,7 @@ function explode(x, y, s) {
     const h = Math.sqrt(Math.max(0, s.r * s.r - (i - x) ** 2)), top = y - h, bottom = y + h;
     if (bottom > ground[i]) ground[i] = Math.min(H - 8, ground[i] + bottom - Math.max(top, ground[i]));
   }
+  if (s.dig) for (let i = Math.max(0, x - 16 | 0); i < Math.min(W, x + 16); i++) ground[i] = Math.min(H - 8, ground[i] + s.dig * Math.sqrt(1 - Math.min(1, ((i - x) / 17) ** 2)));
   for (const t of tanks) {
     const d = Math.hypot(t.x - x, t.y - 6 - y) - 12;
     if (d < s.r) t.hp = Math.max(0, t.hp - Math.round(s.dmg * Math.min(1, 1 - d / s.r * .7)));
@@ -145,10 +166,13 @@ function aimCpu() {
     const d = Math.hypot(b.x - foe.x, b.y - foe.y);
     if (d < best.d) best = { d, angle, power };
   }
-  aimLast = aimLast === null ? 9 : Math.max(2, aimLast * .65);
+  const lv = LEVELS[level];
+  aimLast = aimLast === null ? lv.err : Math.max(lv.min, aimLast * lv.shrink);
   me.angle = best.angle;
   me.power = Math.max(10, Math.min(100, best.power + (Math.random() * 2 - 1) * aimLast));
-  me.shell = me.ammo[2] && me.hp < 60 ? 2 : me.ammo[1] && Math.random() < .25 ? 1 : 0;
+  // The simulation does not model bounces, so the computer never picks that shell.
+  const extra = [1, 3, 5].filter(i => me.ammo[i]);
+  me.shell = level === 0 ? 0 : me.ammo[2] && me.hp < 60 ? 2 : extra.length && Math.random() < (level === 2 ? .45 : .25) ? extra[Math.random() * extra.length | 0] : 0;
   ui();
 }
 
@@ -173,8 +197,10 @@ function update(dt) {
       step(b, dt / 4);
       if (b.split && rising && b.vy >= 0) {
         shots.splice(shots.indexOf(b), 1);
-        for (let i = 0; i < b.split; i++) shots.push({ x: b.x, y: b.y, vx: b.vx + (i - 1) * 28, vy: 0, s: b.s, split: 0, trail: [] });
+        for (let i = 0; i < b.split; i++) shots.push({ x: b.x, y: b.y, vx: b.vx + (i - 1) * 28, vy: 0, s: b.s, split: 0, bounce: 0, trail: [] });
         beep(600, .12, 'square', .08, 900);
+      } else if (b.bounce && b.x >= 0 && b.x < W && b.y >= gy(b.x) && !tanks.some(t => Math.hypot(t.x - b.x, t.y - 7 - b.y) < 13)) {
+        b.bounce--; b.y = gy(b.x) - 1; b.vy = -Math.max(120, Math.abs(b.vy) * .55); b.vx *= .7; beep(320, .08, 'square', .08, 520);
       } else if (hits(b)) { shots.splice(shots.indexOf(b), 1); explode(b.x, b.y, b.s); }
       else if (b.y > H || b.x < -300 || b.x > W + 300) shots.splice(shots.indexOf(b), 1);
     }
@@ -202,11 +228,23 @@ function text(s, x, y, size = 16, color = '#fff', align = 'center') {
   g.lineWidth = 4; g.strokeStyle = '#0009'; g.strokeText(s, x, y); g.fillStyle = color; g.fillText(s, x, y);
 }
 
+// The world is 1000x500 and sits at the bottom of the canvas; extra height becomes sky.
+// Zoomed mode magnifies it and follows the shell or the tank whose turn it is.
 function draw() {
-  const sky = g.createLinearGradient(0, 0, 0, H);
+  const cw = cv.clientWidth, ch = cv.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sky = g.createLinearGradient(0, 0, 0, ch);
   sky.addColorStop(0, '#202a52'); sky.addColorStop(1, '#f0a56b');
-  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  g.fillStyle = sky; g.fillRect(0, 0, cw, ch);
   if (!ground) return;
+  const fit = Math.min(cw / W, ch / H), close = zoomed === null ? cw / ch < 1.2 : zoomed;
+  const k = close ? Math.max(fit, Math.min(ch / H, cw / 420, fit * 2.6)) : fit, view = cw / k;
+  const focus = shots.length ? shots[0].x : tanks[turn].x;
+  camX += ((view >= W ? W / 2 : Math.max(view / 2, Math.min(W - view / 2, focus))) - camX) * .12;
+  const ox = cw / 2 - camX * k, oy = ch - H * k, top = -oy / k;
+  $('zoom').textContent = close ? '전체 보기' : '확대';
+  g.save(); g.translate(ox, oy); g.scale(k, k);
   g.beginPath(); g.moveTo(0, H);
   for (let x = 0; x < W; x++) g.lineTo(x, ground[x]);
   g.lineTo(W, H); g.fillStyle = '#4b3a32'; g.fill();
@@ -226,14 +264,15 @@ function draw() {
   for (const b of shots) {
     g.strokeStyle = '#fff6'; g.lineWidth = 2; g.beginPath(); b.trail.forEach(p => g.lineTo(...p)); g.stroke();
     g.fillStyle = '#111'; g.beginPath(); g.arc(b.x, b.y, 4, 0, 7); g.fill();
-    if (b.y < 0 && b.x >= 0 && b.x < W) text('▲', b.x, 18, 14, '#ffd34d');
+    if (b.y < top && b.x >= 0 && b.x < W) text('▲', b.x, top + 50, 14, '#ffd34d');
   }
   for (const b of booms) {
     g.globalAlpha = 1 - b.t * 2; g.fillStyle = '#ffd34d'; g.beginPath(); g.arc(b.x, b.y, b.r * (.4 + b.t * 1.2), 0, 7); g.fill(); g.globalAlpha = 1;
   }
-  text(tanks[turn].name + ' 차례', 16, 28, 18, tanks[turn].color, 'left');
-  text('바람 ' + (wind === 0 ? '없음' : (wind < 0 ? '◀ ' : '▶ ') + Math.abs(wind)), W / 2, 28, 18);
-  if (human()) text('이동 연료 ' + Math.max(0, Math.round(tanks[turn].fuel)), W - 16, 28, 14, '#fff', 'right');
+  g.restore();
+  text(tanks[turn].name + ' 차례', 10, 24, 15, tanks[turn].color, 'left');
+  text('바람 ' + (wind === 0 ? '없음' : (wind < 0 ? '◀ ' : '▶ ') + Math.abs(wind)), cw / 2, 46, 17);
+  if (human()) text('연료 ' + Math.max(0, Math.round(tanks[turn].fuel)), cw - 10, 24, 13, '#fff', 'right');
 }
 
 let last = performance.now();
@@ -256,11 +295,40 @@ const KEYS = { ArrowLeft: 'al', ArrowRight: 'ar', ArrowUp: 'pu', ArrowDown: 'pd'
 addEventListener('keydown', e => {
   if (state === 'menu') return;
   if (KEYS[e.code]) { held[KEYS[e.code]] = true; e.preventDefault(); }
-  if (/^Digit[1-3]$/.test(e.code)) pick(e.code[5] - 1);
+  if (/^Digit[1-6]$/.test(e.code)) pick(e.code[5] - 1);
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && human()) fire(); }
 });
 addEventListener('keyup', e => { if (KEYS[e.code]) held[KEYS[e.code]] = false; });
 addEventListener('blur', () => held = {});
+const levelButtons = document.querySelectorAll('[data-l]');
+const showLevel = () => levelButtons.forEach(b => b.className = +b.dataset.l === level ? 'on' : '');
+levelButtons.forEach(b => b.onclick = () => { level = +b.dataset.l; try { localStorage.setItem('level', level); } catch (e) {} showLevel(); });
+showLevel();
+const toggleZoom = () => { zoomed = !($('zoom').textContent === '전체 보기'); };
+const toggleFull = () => {
+  const d = document, el = d.documentElement;
+  const fail = () => { $('full').textContent = '전체 화면 불가'; };
+  try {
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else { const r = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (r && r.catch) r.catch(fail); }
+  } catch (e) { fail(); }
+};
+$('zoom').onclick = () => { toggleZoom(); $('zoom').blur(); };
+$('full').onclick = () => { toggleFull(); $('full').blur(); };
+addEventListener('keydown', e => { if (e.code === 'KeyZ') toggleZoom(); if (e.code === 'KeyF' && !e.repeat) toggleFull(); });
+const onSize = () => document.body.classList.toggle('wide', innerHeight < 560);
+addEventListener('resize', onSize); onSize();
+
+// Keep the match when a new version of the page reloads it.
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => state === 'aim' ? { ground, tanks, turn, wind, cpu, level, aimLast } : null);
+const restore = d => {
+  if (!d || !d.tanks) return;
+  ({ ground, tanks, turn, wind, cpu, level, aimLast } = d);
+  tanks.forEach(t => SHELLS.forEach((s, i) => { if (t.ammo[i] === undefined) t.ammo[i] = s.n; }));
+  state = 'aim'; wait = .9; $('menu').style.display = 'none'; showLevel(); ui();
+};
+if (hot && hot.ready) hot.ready(restore); else restore(hot && hot.data);
 window.game = { get state() { return state; }, get tanks() { return tanks; }, get turn() { return turn; } };
 requestAnimationFrame(loop);
 })();
