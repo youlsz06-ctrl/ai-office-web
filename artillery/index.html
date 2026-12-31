@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>언덕 포격전</title>
+<meta name="claude:search" content="언덕 포격전은 두 전차가 번갈아 대포를 쏘는 턴제 2D 포격 게임입니다. 각도와 힘, 바람을 계산해 상대를 맞히며 컴퓨터 또는 친구와 겨룹니다. 포탄이 떨어진 땅은 파입니다. 포트리스 같은 대포 사격 게임입니다.">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;background:#141a2e;color:#f4f1e6;font:14px/1.4 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;user-select:none;-webkit-user-select:none}
+body{display:flex;flex-direction:column}
+#wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+canvas{max-width:100%;max-height:100%;aspect-ratio:2/1;width:100%;object-fit:contain;touch-action:none}
+#panel{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:8px;background:#222a45}
+button{font:inherit;color:inherit;background:#34406a;border:1px solid #7d8ac0;border-radius:8px;padding:8px 12px;cursor:pointer;touch-action:none}
+button.on{background:#e0a030;color:#222;border-color:#ffd37a}
+button:disabled{opacity:.4;cursor:default}
+.group{display:flex;gap:4px;align-items:center}
+.val{min-width:62px;text-align:center;font-weight:700}
+#fire{background:#c9433a;border-color:#ff948c;font-weight:700;padding:8px 28px}
+#menu{position:absolute;inset:0;background:#141a2eee;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;padding:16px;overflow:auto}
+#menu h1{font-size:28px;letter-spacing:3px}
+#menu button{width:220px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="1000" height="500"></canvas>
+  <div id="menu">
+    <h1 id="mt">언덕 포격전</h1>
+    <p id="mp">각도와 힘을 맞추고 바람을 계산해 상대 전차를 부수십시오.</p>
+    <button id="m1">컴퓨터와 대결</button>
+    <button id="m2">2인 대결 (번갈아 조작)</button>
+    <p style="font-size:12px;opacity:.75">←→ 각도 · ↑↓ 힘 · A/D 이동 · 1~3 포탄 · Space 발사</p>
+  </div>
+</div>
+<div id="panel">
+  <div class="group"><button data-k="ml">◀ 이동</button><button data-k="mr">이동 ▶</button></div>
+  <div class="group"><button data-k="al">↺</button><span class="val" id="av"></span><button data-k="ar">↻</button></div>
+  <div class="group"><button data-k="pd">−</button><span class="val" id="pv"></span><button data-k="pu">＋</button></div>
+  <div class="group" id="shells"></div>
+  <button id="fire">발사</button>
+</div>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const cv = $('c'), g = cv.getContext('2d');
+const W = 1000, H = 500, GRAV = 220;
+// dmg: max damage, r: blast radius, n: ammo, split: fragments at apex
+const SHELLS = [
+  { name: '철구탄', dmg: 34, r: 34, n: Infinity },
+  { name: '산탄', dmg: 18, r: 24, n: 3, split: 3 },
+  { name: '대지탄', dmg: 48, r: 56, n: 2 },
+];
+let ground, tanks, turn, wind, shots, booms, state = 'menu', cpu = true, held = {}, aimLast = null, wait = 0, ac;
+
+function beep(f, d, type = 'square', v = .08, to = f) {
+  if (!ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), n = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f, n); o.frequency.exponentialRampToValueAtTime(to, n + d);
+  a.gain.setValueAtTime(v, n); a.gain.exponentialRampToValueAtTime(.001, n + d);
+  o.connect(a).connect(ac.destination); o.start(); o.stop(n + d);
+}
+
+const gy = x => ground[Math.max(0, Math.min(W - 1, x | 0))];
+
+function newGame(vsCpu) {
+  cpu = vsCpu;
+  const p = [Math.random() * 6, Math.random() * 6, Math.random() * 6];
+  ground = Array.from({ length: W }, (_, x) => 350 + Math.sin(x / 130 + p[0]) * 55 + Math.sin(x / 57 + p[1]) * 24 + Math.sin(x / 23 + p[2]) * 6);
+  tanks = [[120, '#5ec27a', '초록'], [880, '#e56b5d', '빨강']].map(([x, color, name], i) => (
+    { x, y: gy(x), color, name, hp: 100, angle: i ? 135 : 45, power: 55, shell: 0, ammo: SHELLS.map(s => s.n), fuel: 80 }));
+  if (cpu) tanks[1].name = '컴퓨터';
+  turn = 0; shots = []; booms = []; held = {}; aimLast = null;
+  $('menu').style.display = 'none';
+  startTurn();
+}
+
+function startTurn() {
+  state = 'aim'; wind = Math.round((Math.random() * 2 - 1) * 10);
+  const t = tanks[turn]; t.fuel = 80;
+  if (!t.ammo[t.shell]) t.shell = 0;
+  wait = 0.9;
+  ui();
+}
+
+const human = () => state === 'aim' && !(cpu && turn === 1);
+
+function ui() {
+  const t = tanks[turn], on = human();
+  $('av').textContent = '각도 ' + Math.round(t.angle > 90 ? 180 - t.angle : t.angle) + '°' + (t.angle > 90 ? '←' : '→');
+  $('pv').textContent = '힘 ' + Math.round(t.power);
+  $('shells').innerHTML = '';
+  SHELLS.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.textContent = s.name + (s.n === Infinity ? '' : ' ×' + t.ammo[i]);
+    b.className = i === t.shell ? 'on' : '';
+    b.disabled = !on || !t.ammo[i];
+    b.onclick = () => { pick(i); };
+    $('shells').append(b);
+  });
+  document.querySelectorAll('#panel [data-k],#fire').forEach(b => b.disabled = !on);
+}
+function pick(i) { const t = tanks[turn]; if (human() && t.ammo[i]) { t.shell = i; ui(); } }
+
+const muzzle = t => { const a = t.angle * Math.PI / 180; return { x: t.x + Math.cos(a) * 20, y: t.y - 12 - Math.sin(a) * 20, a }; };
+const velocity = (a, power) => ({ vx: Math.cos(a) * power * 5.2, vy: -Math.sin(a) * power * 5.2 });
+
+function fire() {
+  if (state !== 'aim') return;
+  const t = tanks[turn], m = muzzle(t), s = SHELLS[t.shell];
+  t.ammo[t.shell]--;
+  shots = [{ x: m.x, y: m.y, ...velocity(m.a, t.power), s, split: s.split, trail: [] }];
+  state = 'fly'; held = {}; ui(); beep(180, .25, 'sawtooth', .18, 50);
+}
+
+function explode(x, y, s) {
+  booms.push({ x, y, r: s.r, t: 0 });
+  beep(90, .5, 'sawtooth', .22, 30);
+  for (let i = Math.max(0, x - s.r | 0); i < Math.min(W, x + s.r); i++) {
+    const h = Math.sqrt(Math.max(0, s.r * s.r - (i - x) ** 2)), top = y - h, bottom = y + h;
+    if (bottom > ground[i]) ground[i] = Math.min(H - 8, ground[i] + bottom - Math.max(top, ground[i]));
+  }
+  for (const t of tanks) {
+    const d = Math.hypot(t.x - x, t.y - 6 - y) - 12;
+    if (d < s.r) t.hp = Math.max(0, t.hp - Math.round(s.dmg * Math.min(1, 1 - d / s.r * .7)));
+  }
+}
+
+function step(b, dt) {
+  b.vx += wind * 4 * dt; b.vy += GRAV * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+}
+const hits = b => b.x >= 0 && b.x < W && b.y >= gy(b.x) || tanks.some(t => Math.hypot(t.x - b.x, t.y - 7 - b.y) < 13);
+
+// Computer: simulate many angle/power pairs, take the closest, then add error that shrinks each turn.
+function aimCpu() {
+  const me = tanks[1], foe = tanks[0];
+  let best = { d: 1e9, angle: 135, power: 55 };
+  for (let angle = 95; angle <= 172; angle += 2) for (let power = 25; power <= 100; power += 1.5) {
+    const m = muzzle({ ...me, angle }), b = { x: m.x, y: m.y, ...velocity(m.a, power) };
+    for (let i = 0; i < 600; i++) {
+      step(b, 1 / 60);
+      if (b.y > H || b.x < -200 || b.x > W + 200 || (i > 5 && hits(b))) break;
+    }
+    const d = Math.hypot(b.x - foe.x, b.y - foe.y);
+    if (d < best.d) best = { d, angle, power };
+  }
+  aimLast = aimLast === null ? 9 : Math.max(2, aimLast * .65);
+  me.angle = best.angle;
+  me.power = Math.max(10, Math.min(100, best.power + (Math.random() * 2 - 1) * aimLast));
+  me.shell = me.ammo[2] && me.hp < 60 ? 2 : me.ammo[1] && Math.random() < .25 ? 1 : 0;
+  ui();
+}
+
+function update(dt) {
+  const t = tanks[turn];
+  if (human()) {
+    const da = (held.al ? 1 : 0) - (held.ar ? 1 : 0), dp = (held.pu ? 1 : 0) - (held.pd ? 1 : 0), mv = (held.mr ? 1 : 0) - (held.ml ? 1 : 0);
+    if (da) t.angle = Math.max(0, Math.min(180, t.angle + da * 40 * dt));
+    if (dp) t.power = Math.max(10, Math.min(100, t.power + dp * 30 * dt));
+    if (mv && t.fuel > 0) {
+      const nx = Math.max(15, Math.min(W - 15, t.x + mv * 45 * dt));
+      if (t.y - gy(nx) < 4) { t.fuel -= Math.abs(nx - t.x); t.x = nx; }
+    }
+    if (da || dp || mv) ui();
+  } else if (state === 'aim') {
+    if ((wait -= dt) <= 0) { aimCpu(); fire(); }
+  }
+
+  if (state === 'fly') {
+    for (let k = 0; k < 4; k++) for (const b of shots.slice()) {
+      const rising = b.vy < 0;
+      step(b, dt / 4);
+      if (b.split && rising && b.vy >= 0) {
+        shots.splice(shots.indexOf(b), 1);
+        for (let i = 0; i < b.split; i++) shots.push({ x: b.x, y: b.y, vx: b.vx + (i - 1) * 28, vy: 0, s: b.s, split: 0, trail: [] });
+        beep(600, .12, 'square', .08, 900);
+      } else if (hits(b)) { shots.splice(shots.indexOf(b), 1); explode(b.x, b.y, b.s); }
+      else if (b.y > H || b.x < -300 || b.x > W + 300) shots.splice(shots.indexOf(b), 1);
+    }
+    for (const b of shots) { b.trail.push([b.x, b.y]); if (b.trail.length > 40) b.trail.shift(); }
+    if (!shots.length) { state = 'settle'; wait = .9; }
+  }
+
+  for (const k of tanks) { const floor = gy(k.x); k.y = k.y < floor ? Math.min(floor, k.y + 160 * dt) : floor; }
+  booms = booms.filter(b => (b.t += dt) < .5);
+
+  if (state === 'settle' && (wait -= dt) <= 0 && tanks.every(k => k.y >= gy(k.x) - .5)) {
+    const alive = tanks.filter(k => k.hp > 0);
+    if (alive.length < 2) {
+      state = 'menu';
+      $('mt').textContent = alive.length ? alive[0].name + ' 승리' : '무승부';
+      $('mp').textContent = '다시 대결할 방식을 고르십시오.';
+      $('menu').style.display = 'flex';
+      ui();
+    } else { turn = 1 - turn; startTurn(); }
+  }
+}
+
+function text(s, x, y, size = 16, color = '#fff', align = 'center') {
+  g.font = `bold ${size}px system-ui,sans-serif`; g.textAlign = align;
+  g.lineWidth = 4; g.strokeStyle = '#0009'; g.strokeText(s, x, y); g.fillStyle = color; g.fillText(s, x, y);
+}
+
+function draw() {
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#202a52'); sky.addColorStop(1, '#f0a56b');
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  if (!ground) return;
+  g.beginPath(); g.moveTo(0, H);
+  for (let x = 0; x < W; x++) g.lineTo(x, ground[x]);
+  g.lineTo(W, H); g.fillStyle = '#4b3a32'; g.fill();
+  g.beginPath(); for (let x = 0; x < W; x++) g.lineTo(x, ground[x] + 2);
+  g.strokeStyle = '#7cae4e'; g.lineWidth = 5; g.stroke();
+
+  tanks.forEach((t, i) => {
+    const m = muzzle(t);
+    g.strokeStyle = '#ddd'; g.lineWidth = 5; g.beginPath(); g.moveTo(t.x, t.y - 12); g.lineTo(m.x, m.y); g.stroke();
+    g.fillStyle = t.color; g.beginPath(); g.arc(t.x, t.y - 10, 10, Math.PI, 0); g.fill(); g.fillRect(t.x - 16, t.y - 10, 32, 7);
+    g.fillStyle = '#222'; for (let w = -11; w <= 11; w += 11) { g.beginPath(); g.arc(t.x + w, t.y - 3, 4.5, 0, 7); g.fill(); }
+    g.fillStyle = '#0008'; g.fillRect(t.x - 22, t.y - 48, 44, 6);
+    g.fillStyle = t.color; g.fillRect(t.x - 22, t.y - 48, .44 * t.hp, 6);
+    text(t.name + ' ' + t.hp, t.x, t.y - 54, 13);
+    if (i === turn && state === 'aim') text('▼', t.x, t.y - 72, 16, '#ffd34d');
+  });
+  for (const b of shots) {
+    g.strokeStyle = '#fff6'; g.lineWidth = 2; g.beginPath(); b.trail.forEach(p => g.lineTo(...p)); g.stroke();
+    g.fillStyle = '#111'; g.beginPath(); g.arc(b.x, b.y, 4, 0, 7); g.fill();
+    if (b.y < 0 && b.x >= 0 && b.x < W) text('▲', b.x, 18, 14, '#ffd34d');
+  }
+  for (const b of booms) {
+    g.globalAlpha = 1 - b.t * 2; g.fillStyle = '#ffd34d'; g.beginPath(); g.arc(b.x, b.y, b.r * (.4 + b.t * 1.2), 0, 7); g.fill(); g.globalAlpha = 1;
+  }
+  text(tanks[turn].name + ' 차례', 16, 28, 18, tanks[turn].color, 'left');
+  text('바람 ' + (wind === 0 ? '없음' : (wind < 0 ? '◀ ' : '▶ ') + Math.abs(wind)), W / 2, 28, 18);
+  if (human()) text('이동 연료 ' + Math.max(0, Math.round(tanks[turn].fuel)), W - 16, 28, 14, '#fff', 'right');
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.033, (now - last) / 1000); last = now;
+  if (state !== 'menu') update(dt);
+  draw(); requestAnimationFrame(loop);
+}
+
+function begin(v) { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} newGame(v); document.activeElement.blur(); }
+$('m1').onclick = () => begin(true);
+$('m2').onclick = () => begin(false);
+$('fire').onclick = () => { if (human()) fire(); };
+document.querySelectorAll('#panel [data-k]').forEach(b => {
+  const k = b.dataset.k;
+  b.onpointerdown = e => { if (human()) { b.setPointerCapture(e.pointerId); held[k] = true; } };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => held[k] = false;
+});
+const KEYS = { ArrowLeft: 'al', ArrowRight: 'ar', ArrowUp: 'pu', ArrowDown: 'pd', KeyA: 'ml', KeyD: 'mr' };
+addEventListener('keydown', e => {
+  if (state === 'menu') return;
+  if (KEYS[e.code]) { held[KEYS[e.code]] = true; e.preventDefault(); }
+  if (/^Digit[1-3]$/.test(e.code)) pick(e.code[5] - 1);
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && human()) fire(); }
+});
+addEventListener('keyup', e => { if (KEYS[e.code]) held[KEYS[e.code]] = false; });
+addEventListener('blur', () => held = {});
+window.game = { get state() { return state; }, get tanks() { return tanks; }, get turn() { return turn; } };
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
