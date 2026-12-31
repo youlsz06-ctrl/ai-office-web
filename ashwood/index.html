@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>잿빛숲 생존기</title>
+<meta name="claude:search" content="잿빛숲 생존기는 1인칭 3D 숲 생존 게임입니다. 나무를 베고 열매와 물을 구하며 모닥불을 피워 밤의 그늘꾼을 막고, 봉화대를 세워 구조를 기다립니다. 낮과 밤이 바뀌는 저폴리곤 숲 생존 공포 장르입니다.">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0b0f0c;color:#eee7d6;font:14px/1.5 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+.hud{position:fixed;pointer-events:none;text-shadow:0 1px 3px #000}
+#bars{left:12px;top:12px;width:170px}
+.bar{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:12px}
+.bar b{width:30px}.bar span{flex:1;height:8px;background:#0008;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%}
+#info{right:12px;top:12px;text-align:right}
+#msg{left:0;right:0;top:22%;text-align:center;font-size:16px;padding:0 16px}
+#hint{left:0;right:0;top:56%;text-align:center}
+#cross{left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:3px;background:#fffb}
+#hurt{inset:0;background:radial-gradient(transparent 40%,#900);opacity:0}
+#craft{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:min(640px,96vw)}
+button{font:inherit;color:inherit;background:#1c251dd9;border:1px solid #7a8a6a;border-radius:8px;padding:6px 10px;cursor:pointer}
+button:disabled{opacity:.45}
+#craft button{font-size:12px;line-height:1.35}
+.screen{position:fixed;inset:0;background:#0b0f0ce8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;overflow:auto;z-index:5}
+.screen h1{font-size:30px;letter-spacing:4px}
+.screen p{max-width:460px}
+.screen button{font-size:17px;padding:10px 28px}
+#touch{display:none}
+#stick{position:fixed;left:20px;bottom:110px;width:120px;height:120px;border-radius:60px;border:2px solid #fff5;background:#0004}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:25px;background:#fff6}
+.tbtn{position:fixed;width:70px;height:70px;border-radius:35px;padding:0}
+.touch #touch{display:block}
+</style>
+</head>
+<body>
+<div id="bars" class="hud"></div>
+<div id="info" class="hud"></div>
+<div id="msg" class="hud"></div>
+<div id="hint" class="hud"></div>
+<div id="cross" class="hud"></div>
+<div id="hurt" class="hud"></div>
+<div id="craft"></div>
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <button class="tbtn" id="tuse" style="right:20px;bottom:120px">행동</button>
+  <button class="tbtn" id="trun" style="right:100px;bottom:170px">달리기</button>
+</div>
+<div id="title" class="screen">
+  <h1>잿빛숲 생존기</h1>
+  <p>비행선이 숲에 추락했습니다. 먹을 것과 물을 구하고, 밤이 오기 전에 불을 피우십시오. 그늘꾼은 불빛을 싫어합니다.</p>
+  <p><b>목표:</b> 나무 15개, 돌 8개, 천 3개로 <b>봉화대</b>를 세운 뒤 다음 새벽까지 살아남기</p>
+  <p style="font-size:13px;opacity:.8">PC: WASD 이동 · 마우스(또는 드래그) 시선 · Shift 달리기 · 클릭/E 행동 · 1~6 제작 · P 일시정지<br>모바일: 왼쪽 스틱 이동 · 화면 드래그 시선 · 행동 버튼</p>
+  <button id="start">시작하기</button>
+</div>
+<div id="end" class="screen" style="display:none"><h1 id="endt"></h1><p id="endp"></p><button id="again">다시 하기</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+if (!window.THREE) { $('title').querySelector('p').textContent = '3D 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 새로 고침 하십시오.'; $('start').disabled = true; return; }
+const T = THREE, DAY = 240, SIZE = 95; // DAY: seconds per full day
+const touch = matchMedia('(pointer:coarse)').matches;
+if (touch) document.body.classList.add('touch');
+
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const POND = { x: 22, z: -18, r: 9 };
+const height = (x, z) => {
+  let h = Math.sin(x * .07) * 1.6 + Math.cos(z * .09) * 1.4 + Math.sin((x + z) * .19) * .4;
+  const d = Math.hypot(x - POND.x, z - POND.z);
+  if (d < POND.r + 6) { const k = Math.min(1, (POND.r + 6 - d) / 6); h = h * (1 - k) - 1.6 * k; }
+  return h;
+};
+
+const renderer = new T.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+document.body.prepend(renderer.domElement);
+const scene = new T.Scene();
+scene.fog = new T.Fog(0x9fb6b0, 10, 70);
+scene.background = new T.Color(0x9fb6b0);
+const cam = new T.PerspectiveCamera(72, 1, .1, 200);
+cam.rotation.order = 'YXZ';
+scene.add(cam);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+
+const hemi = new T.HemisphereLight(0xcfe3ff, 0x33402a, .8), sun = new T.DirectionalLight(0xfff0cf, .8);
+scene.add(hemi, sun);
+const mat = c => new T.MeshLambertMaterial({ color: c, flatShading: true });
+const mesh = (g, c, x = 0, y = 0, z = 0) => { const m = new T.Mesh(g, mat(c)); m.position.set(x, y, z); return m; };
+const box = (w, h, d, c, x, y, z) => mesh(new T.BoxGeometry(w, h, d), c, x, y, z);
+const cyl = (a, b, h, c, x, y, z, s = 6) => mesh(new T.CylinderGeometry(a, b, h, s), c, x, y, z);
+const group = (...m) => { const g = new T.Group(); g.add(...m); return g; };
+
+const ground = new T.PlaneGeometry(SIZE * 2.4, SIZE * 2.4, 114, 114);
+ground.rotateX(-Math.PI / 2);
+const gp = ground.attributes.position;
+for (let i = 0; i < gp.count; i++) gp.setY(i, height(gp.getX(i), gp.getZ(i)));
+ground.computeVertexNormals();
+scene.add(mesh(ground, 0x435c34));
+const water = mesh(new T.CircleGeometry(POND.r + 2, 24), 0x2e6f8f, POND.x, -.9, POND.z);
+water.rotation.x = -Math.PI / 2; scene.add(water);
+
+// ---------- world objects ----------
+let objs = [];
+function add(type, x, z, m, r, extra = {}) {
+  m.position.set(x, height(x, z), z); scene.add(m);
+  const o = { type, x, z, m, r, ...extra }; objs.push(o); return o;
+}
+const makeTree = () => {
+  const s = .8 + rnd() * .7, c = [0x24462b, 0x2f5230, 0x3b5a2a][rnd() * 3 | 0];
+  const g = group(cyl(.18 * s, .3 * s, 2.4 * s, 0x5a3f2a, 0, 1.2 * s, 0));
+  [[1.6, 2, 2.6], [1.25, 1.8, 3.5], [.85, 1.5, 4.3]].forEach(([r, h, y]) => g.add(cyl(0, r * s, h * s, c, 0, y * s, 0, 7)));
+  return g;
+};
+const makeRock = () => { const g = group(mesh(new T.DodecahedronGeometry(.55), 0x7d8078, 0, .25, 0)); g.rotation.y = rnd() * 6; return g; };
+const makeBush = () => {
+  const g = group(mesh(new T.IcosahedronGeometry(.6), 0x3f6b32, 0, .45, 0)), fruit = new T.Group();
+  for (let i = 0; i < 8; i++) fruit.add(mesh(new T.IcosahedronGeometry(.09), 0xc9304a, Math.cos(i * 2.4) * .55, .35 + (i % 4) * .16, Math.sin(i * 2.4) * .55));
+  g.add(fruit); g.userData.fruit = fruit; return g;
+};
+const makeCrate = () => group(box(1, .7, .7, 0x9a7a45, 0, .35, 0), box(1.04, .1, .74, 0xd9d2c0, 0, .5, 0));
+const makeFire = () => {
+  const g = group();
+  for (let i = 0; i < 4; i++) { const l = cyl(.08, .08, 1, 0x4a3222, 0, .1, 0); l.rotation.set(Math.PI / 2, 0, i * .8); l.rotation.order = 'ZXY'; g.add(l); }
+  const f = group(mesh(new T.ConeGeometry(.3, .9, 5), 0xff8a1e, 0, .55, 0), mesh(new T.ConeGeometry(.17, .6, 5), 0xffd84a, 0, .45, 0));
+  f.children.forEach(c => c.material = new T.MeshBasicMaterial({ color: c.material.color }));
+  const light = new T.PointLight(0xff9a3c, 1.6, 16); light.position.y = 1.2;
+  g.add(f, light); g.userData = { flame: f, light }; return g;
+};
+const makeShelter = () => {
+  const a = box(2.6, .12, 2.2, 0x6b5a38, -.7, .9, 0), b = box(2.6, .12, 2.2, 0x5d6b38, .7, .9, 0);
+  a.rotation.z = .9; b.rotation.z = -.9; return group(a, b);
+};
+const makeBeacon = () => {
+  const g = group();
+  [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([x, z]) => { const p = cyl(.12, .16, 5, 0x5a3f2a, x * .7, 2.5, z * .7); p.rotation.set(-z * .1, 0, x * .1); g.add(p); });
+  g.add(box(1.7, .25, 1.7, 0x6b4a2c, 0, 5, 0), box(.8, .5, .05, 0xd9452f, 0, 4.4, .86));
+  const f = mesh(new T.ConeGeometry(.6, 2, 6), 0xff8a1e, 0, 6.1, 0); f.material = new T.MeshBasicMaterial({ color: 0xff8a1e });
+  const light = new T.PointLight(0xff7a2c, 2.5, 30); light.position.y = 6.5;
+  g.add(f, light); g.userData = { flame: f, light }; return g;
+};
+
+function spot(minStart = 4) {
+  for (;;) {
+    const x = (rnd() - .5) * SIZE * 2, z = (rnd() - .5) * SIZE * 2;
+    if (Math.hypot(x, z) > minStart && Math.hypot(x - POND.x, z - POND.z) > POND.r + 2) return [x, z];
+  }
+}
+
+// ---------- state ----------
+let S, monsters = [], playing = false, paused = false, keys = {}, joy = { x: 0, y: 0 }, cool = 0, swing = 0, msgT = 0;
+const RECIPES = [
+  ['axe', '돌도끼', { wood: 3, stone: 2 }, '벌목 2배'],
+  ['spear', '창', { wood: 4, stone: 1 }, '공격 강화'],
+  ['fire', '모닥불', { wood: 5, stone: 3 }, '온기·방어'],
+  ['shelter', '움막', { wood: 10, cloth: 1 }, '취침·회복'],
+  ['bandage', '붕대', { cloth: 1 }, '체력 +35'],
+  ['beacon', '봉화대', { wood: 15, stone: 8, cloth: 3 }, '구조 신호'],
+];
+const NAMES = { wood: '나무', stone: '돌', cloth: '천', food: '열매' };
+
+function reset() {
+  objs.forEach(o => scene.remove(o.m)); monsters.forEach(m => scene.remove(m.m));
+  objs = []; monsters = []; seed = 7;
+  for (let i = 0; i < 420; i++) add('tree', ...spot(), makeTree(), .45, { hp: 6 });
+  for (let i = 0; i < 90; i++) add('rock', ...spot(), makeRock(), .5, { hp: 3 });
+  for (let i = 0; i < 40; i++) add('bush', ...spot(), makeBush(), 0, { ripe: true, t: 0 });
+  add('rock', 3, -5, makeRock(), .5, { hp: 3 }); add('rock', -4, -4, makeRock(), .5, { hp: 3 });
+  add('bush', -3, -7, makeBush(), 0, { ripe: true, t: 0 });
+  [[2, -3], [-9, -14], [30, 12], [-34, 20], [12, 40], [-28, -38]].forEach(([x, z]) => add('crate', x, z, makeCrate(), .5));
+  const wreck = group(cyl(1.3, .9, 6, 0x8b9096, 0, .8, 0, 8), box(5, .15, 1.2, 0x767b80, 0, 1.1, 0));
+  wreck.children[0].rotation.z = 1.4; add('wreck', 6, 8, wreck, 2.4);
+  S = { x: 0, z: 0, yaw: 0, pitch: 0, hp: 100, food: 80, water: 80, sta: 100, warm: 100, t: DAY * .3, day: 1,
+        inv: { wood: 0, stone: 0, cloth: 0, food: 1 }, axe: false, spear: false, beacon: 0, spawn: 0 };
+  drawCraft();
+}
+
+// ---------- audio ----------
+let ac;
+function beep(f, d = .1, type = 'square', v = .06, slide = 0) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f, n);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, n + d);
+  g.gain.setValueAtTime(v, n); g.gain.exponentialRampToValueAtTime(.001, n + d);
+  o.connect(g).connect(ac.destination); o.start(); o.stop(n + d);
+}
+
+const say = (s, t = 3) => { $('msg').textContent = s; msgT = t; };
+const can = cost => Object.entries(cost).every(([k, v]) => S.inv[k] >= v);
+const night = () => { const p = (S.t % DAY) / DAY; return p > .78 || p < .22; };
+
+function drawCraft() {
+  $('craft').innerHTML = '';
+  RECIPES.forEach(([id, name, cost, desc], i) => {
+    const b = document.createElement('button');
+    b.innerHTML = `<b>${i + 1}. ${name}</b> <small>${desc}</small><br><small>${Object.entries(cost).map(([k, v]) => NAMES[k] + v).join(' ')}</small>`;
+    b.disabled = !can(cost) || !!(S[id] === true) || (id === 'beacon' && S.beacon > 0);
+    b.onclick = e => { e.stopPropagation(); craft(i); b.blur(); };
+    $('craft').append(b);
+  });
+}
+function craft(i) {
+  const [id, name, cost] = RECIPES[i];
+  if (!playing || paused) return;
+  if (S[id] === true || (id === 'beacon' && S.beacon)) return say('이미 있습니다.');
+  if (!can(cost)) return say('재료가 부족합니다.');
+  const x = S.x - Math.sin(S.yaw) * 2.6, z = S.z - Math.cos(S.yaw) * 2.6;
+  if (['fire', 'shelter', 'beacon'].includes(id) && height(x, z) < -.8) return say('물 위에는 지을 수 없습니다.');
+  for (const k in cost) S.inv[k] -= cost[k];
+  if (id === 'axe') S.axe = true;
+  if (id === 'spear') S.spear = true;
+  if (id === 'bandage') S.hp = Math.min(100, S.hp + 35);
+  if (id === 'fire') add('fire', x, z, makeFire(), .5, { life: DAY * .8 });
+  if (id === 'shelter') add('shelter', x, z, makeShelter(), 0);
+  if (id === 'beacon') { add('beacon', x, z, makeBeacon(), 1.1); S.beacon = (Math.floor(S.t / DAY - .25) + 1) * DAY + DAY * .25; say('봉화가 타오릅니다! 다음 새벽까지 버티십시오. 그늘꾼이 몰려옵니다.', 6); }
+  else say(name + ' 완성');
+  beep(440, .15, 'triangle', .1, 880);
+  drawCraft();
+}
+
+// What the player is looking at, within reach
+function target() {
+  const fx = -Math.sin(S.yaw), fz = -Math.cos(S.yaw);
+  let best = null, bd = 9;
+  for (const o of [...monsters, ...objs]) {
+    const dx = o.x - S.x, dz = o.z - S.z, d = Math.hypot(dx, dz);
+    const reach = o.type === 'monster' ? (S.spear ? 3.6 : 2.6) : 2.8 + o.r * .5;
+    if (d > reach || o.type === 'wreck' || (dx * fx + dz * fz) / (d || 1) < .75) continue;
+    const score = o.type === 'monster' ? d - 3 : d;
+    if (score < bd) { best = o; bd = score; }
+  }
+  if (!best && Math.hypot(S.x - POND.x, S.z - POND.z) < POND.r + 3) return { type: 'water' };
+  return best;
+}
+const LABEL = { tree: '나무 베기', rock: '돌 캐기', bush: '열매 따기', crate: '잔해 상자 열기', water: '물 마시기', fire: '장작 넣기 (나무 1)', shelter: '아침까지 자기', monster: '공격', beacon: '봉화대' };
+
+function remove(o) { scene.remove(o.m); objs.splice(objs.indexOf(o), 1); }
+function act() {
+  if (!playing || paused || cool > 0) return;
+  cool = .45; swing = .3;
+  const o = target();
+  if (!o) {
+    if (S.inv.food > 0 && S.food < 90) { S.inv.food--; S.food = Math.min(100, S.food + 18); say('열매를 먹었습니다.'); beep(300, .1, 'sine', .1); drawCraft(); }
+    return;
+  }
+  if (o.type === 'monster') {
+    o.hp -= S.spear ? 3 : S.axe ? 2 : 1; o.stun = .5;
+    o.x += (o.x - S.x) * .5; o.z += (o.z - S.z) * .5; beep(160, .15, 'sawtooth', .12, 60);
+    if (o.hp <= 0) { scene.remove(o.m); monsters.splice(monsters.indexOf(o), 1); if (rnd() < .4) S.inv.cloth++; say('그늘꾼을 쓰러뜨렸습니다.'); }
+  } else if (o.type === 'tree') {
+    const n = S.axe ? 2 : 1; o.hp -= n; S.inv.wood += n; beep(110, .08, 'square', .15, 70); say('나무 +' + n, 1);
+    o.m.rotation.z = .05; setTimeout(() => o.m.rotation.z = 0, 90);
+    if (o.hp <= 0) remove(o);
+  } else if (o.type === 'rock') {
+    o.hp--; S.inv.stone++; beep(520, .06, 'square', .08, 300); say('돌 +1', 1);
+    if (o.hp <= 0) remove(o);
+  } else if (o.type === 'bush') {
+    if (!o.ripe) return say('아직 열매가 없습니다.');
+    o.ripe = false; o.t = DAY * .6; o.m.userData.fruit.visible = false; S.inv.food += 3; say('열매 +3'); beep(600, .08, 'sine', .1);
+  } else if (o.type === 'crate') {
+    S.inv.cloth++; S.inv.wood += 2; remove(o); say('천 +1, 나무 +2'); beep(250, .2, 'triangle', .12, 500);
+  } else if (o.type === 'water') {
+    S.water = Math.min(100, S.water + 14); say('물을 마셨습니다.', 1); beep(700, .12, 'sine', .08, 400);
+  } else if (o.type === 'fire') {
+    if (S.inv.wood < 1) return say('나무가 없습니다.');
+    S.inv.wood--; o.life += DAY * .25; say('불이 더 오래 탑니다.');
+  } else if (o.type === 'shelter') {
+    if (!night()) return say('밤에만 잘 수 있습니다.');
+    if (S.beacon) return say('봉화를 지켜야 합니다. 잠들 수 없습니다.');
+    if (monsters.some(m => Math.hypot(m.x - S.x, m.z - S.z) < 12)) return say('근처에 그늘꾼이 있습니다.');
+    const next = (Math.floor(S.t / DAY - .25) + 1) * DAY + DAY * .25, slept = next - S.t;
+    S.t = next; S.food = Math.max(5, S.food - 15); S.water = Math.max(5, S.water - 18); S.hp = Math.min(100, S.hp + 30); S.sta = 100; S.warm = 100;
+    objs.forEach(f => { if (f.type === 'fire') f.life -= slept; });
+    say('아침이 밝았습니다.');
+  }
+  drawCraft();
+}
+
+// ---------- night creatures ----------
+function spawn() {
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * 6.28, x = S.x + Math.cos(a) * 24, z = S.z + Math.sin(a) * 24;
+    if (Math.abs(x) > SIZE || Math.abs(z) > SIZE) continue;
+    const g = group(cyl(.18, .32, 1.3, 0x14171a, 0, 1.1, 0), mesh(new T.IcosahedronGeometry(.3), 0x1d2126, 0, 2, 0),
+      box(.1, 1.3, .1, 0x14171a, -.45, 1, 0), box(.1, 1.3, .1, 0x14171a, .45, 1, 0), box(.12, .7, .12, 0x14171a, -.18, .35, 0), box(.12, .7, .12, 0x14171a, .18, .35, 0));
+    for (const ex of [-.11, .11]) { const e = new T.Mesh(new T.SphereGeometry(.05), new T.MeshBasicMaterial({ color: 0xbfffd8, fog: false })); e.position.set(ex, 2.03, .26); g.add(e); }
+    scene.add(g);
+    monsters.push({ type: 'monster', x, z, r: .5, m: g, hp: 5, stun: 0, atk: 0 });
+    beep(90, .8, 'sawtooth', .08, 45);
+    return;
+  }
+}
+
+function collide(x, z) {
+  for (const o of objs) {
+    if (!o.r || o.type === 'fire') continue;
+    const d = Math.hypot(x - o.x, z - o.z), min = o.r + .35;
+    if (d < min && d > 0) { x = o.x + (x - o.x) / d * min; z = o.z + (z - o.z) / d * min; }
+  }
+  return [Math.max(-SIZE, Math.min(SIZE, x)), Math.max(-SIZE, Math.min(SIZE, z))];
+}
+
+function end(win, why) {
+  playing = false; document.exitPointerLock && document.exitPointerLock();
+  $('endt').textContent = win ? '구조되었습니다' : '숲에 잠들었습니다';
+  $('endp').textContent = `${why} (생존 ${S.day}일째)`;
+  $('end').style.display = 'flex';
+}
+
+// hands
+const hand = box(.08, .08, .55, 0x5a3f2a, .32, -.28, -.6), head = box(.28, .1, .12, 0x8d9088, -.08, 0, -.24), tip = mesh(new T.ConeGeometry(.07, .25, 5), 0xb5b8b0, 0, 0, -.4);
+tip.rotation.x = -Math.PI / 2; hand.add(head, tip); cam.add(hand);
+
+const dayC = new T.Color(0x9fb6b0), nightC = new T.Color(0x070b12), duskC = new T.Color(0x9a5f45), sky = new T.Color();
+
+function update(dt) {
+  S.t += dt; S.day = Math.floor(S.t / DAY) + 1; cool -= dt; swing = Math.max(0, swing - dt);
+  if (msgT > 0 && (msgT -= dt) <= 0) $('msg').textContent = '';
+
+  let f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - joy.y;
+  let s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + joy.x;
+  const len = Math.hypot(f, s);
+  if (len > 1) { f /= len; s /= len; }
+  const run = (keys.ShiftLeft || keys.ShiftRight || keys.run) && len > .1 && S.sta > 1;
+  const sp = (run ? 7 : 4) * (S.z !== undefined && height(S.x, S.z) < -.9 ? .5 : 1);
+  S.sta = Math.max(0, Math.min(100, S.sta + (run ? -18 : 12) * dt));
+  [S.x, S.z] = collide(S.x + (-Math.sin(S.yaw) * f + Math.cos(S.yaw) * s) * sp * dt, S.z + (-Math.cos(S.yaw) * f - Math.sin(S.yaw) * s) * sp * dt);
+
+  const dark = night(), fires = objs.filter(o => o.type === 'fire' || o.type === 'beacon');
+  const near = fires.some(o => o.type === 'fire' && Math.hypot(o.x - S.x, o.z - S.z) < 5);
+  S.food = Math.max(0, S.food - dt * .22); S.water = Math.max(0, S.water - dt * (run ? .5 : .3));
+  S.warm = Math.max(0, Math.min(100, S.warm + (near ? 12 : dark ? -1.1 : 3) * dt));
+  const bad = (S.food <= 0) + (S.water <= 0) + (S.warm <= 0);
+  S.hp = Math.min(100, S.hp + (bad ? -2 * bad : S.food > 40 && S.water > 40 ? .5 : 0) * dt);
+
+  for (const o of objs.slice()) {
+    if (o.type === 'bush' && !o.ripe && (o.t -= dt) <= 0) { o.ripe = true; o.m.userData.fruit.visible = true; }
+    if (o.type === 'fire') { o.life -= dt; if (o.life <= 0) remove(o); }
+    if (o.m.userData.flame) { o.m.userData.flame.scale.y = 1 + Math.random() * .25; o.m.userData.light.intensity = (o.type === 'beacon' ? 2.4 : 1.5) + Math.random() * .3; }
+  }
+
+  const siege = S.beacon > 0, max = siege ? 6 : dark ? Math.min(2 + S.day, 5) : 0;
+  if ((S.spawn -= dt) <= 0 && monsters.length < max && !(S.day === 1 && !siege && (S.t % DAY) / DAY > .5 && (S.t % DAY) / DAY < .84)) { spawn(); S.spawn = siege ? 4 : 10; }
+  for (const m of monsters.slice()) {
+    let dx = S.x - m.x, dz = S.z - m.z, d = Math.hypot(dx, dz) || 1, v = siege ? 3.4 : 2.8;
+    const fire = fires.find(o => o.type === 'fire' && Math.hypot(o.x - m.x, o.z - m.z) < 6);
+    m.stun -= dt; m.atk -= dt;
+    if (!dark && !siege) { dx = -dx; dz = -dz; v = 5; if (d > 30) { scene.remove(m.m); monsters.splice(monsters.indexOf(m), 1); continue; } }
+    else if (fire) { dx = m.x - fire.x; dz = m.z - fire.z; d = Math.hypot(dx, dz) || 1; }
+    if (m.stun <= 0 && (d > 1.3 || fire)) [m.x, m.z] = collide(m.x + dx / d * v * dt, m.z + dz / d * v * dt);
+    const pd = Math.hypot(S.x - m.x, S.z - m.z);
+    if (pd < 1.7 && m.atk <= 0 && m.stun <= 0 && (dark || siege)) { S.hp -= 9; m.atk = 1.4; $('hurt').style.opacity = .9; beep(70, .3, 'sawtooth', .2, 30); }
+    m.m.position.set(m.x, height(m.x, m.z) + Math.sin(S.t * 9 + m.x) * .06, m.z);
+    m.m.rotation.y = Math.atan2(S.x - m.x, S.z - m.z);
+  }
+  $('hurt').style.opacity = Math.max(S.hp < 30 ? .35 : 0, +$('hurt').style.opacity - dt * 1.5);
+
+  if (S.hp <= 0) end(false, S.water <= 0 ? '갈증을 이기지 못했습니다.' : S.food <= 0 ? '굶주림을 이기지 못했습니다.' : S.warm <= 0 ? '추위를 이기지 못했습니다.' : '그늘꾼에게 당했습니다.');
+  else if (S.beacon && S.t >= S.beacon) end(true, '새벽빛 속에서 구조선이 봉화를 발견했습니다.');
+}
+
+function render() {
+  const p = (S.t % DAY) / DAY, elev = -Math.cos(p * Math.PI * 2); // -1 midnight, 1 noon
+  const k = Math.max(0, Math.min(1, (elev + .25) * 1.8));
+  sky.copy(nightC).lerp(dayC, k).lerp(duskC, Math.max(0, .6 - Math.abs(elev) * 2));
+  scene.background.copy(sky); scene.fog.color.copy(sky); scene.fog.far = 30 + k * 45;
+  hemi.intensity = .18 + k * .7; sun.intensity = k * .8; sun.position.set(Math.sin(p * 6.28) * 30, Math.max(5, elev * 40), 10);
+  cam.position.set(S.x, Math.max(height(S.x, S.z), -1.2) + 1.7, S.z); cam.rotation.set(S.pitch, S.yaw, 0);
+  hand.visible = S.axe || S.spear; head.visible = S.axe; tip.visible = S.spear;
+  hand.rotation.x = -Math.sin(swing / .3 * Math.PI) * .9;
+  renderer.render(scene, cam);
+
+  $('bars').innerHTML = [['체력', S.hp, '#d9534f'], ['포만', S.food, '#d9a23a'], ['수분', S.water, '#4aa3d9'], ['온기', S.warm, '#e8743b'], ['기력', S.sta, '#8bc34a']]
+    .map(([n, v, c]) => `<div class="bar"><b>${n}</b><span><i style="width:${Math.max(0, v)}%;background:${c}"></i></span></div>`).join('');
+  const hr = Math.floor(p * 24), left = S.beacon ? Math.max(0, Math.ceil(S.beacon - S.t)) : 0;
+  $('info').innerHTML = `${S.day}일째 ${String(hr).padStart(2, '0')}시 ${night() ? '🌙 밤' : '☀️ 낮'}<br>나무 ${S.inv.wood} · 돌 ${S.inv.stone}<br>천 ${S.inv.cloth} · 열매 ${S.inv.food}${left ? `<br><b style="color:#ffb04a">구조까지 ${left}초</b>` : ''}`;
+  const o = playing && target();
+  $('hint').textContent = o ? (touch ? '' : '[E] ') + LABEL[o.type] : S.inv.food && S.food < 50 ? (touch ? '' : '[E] ') + '열매 먹기' : '';
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (playing && !paused) { update(dt); if (keys.KeyE || keys.use) act(); }
+  render(); requestAnimationFrame(loop);
+}
+
+// ---------- input ----------
+const lock = () => { if (!touch) try { const r = renderer.domElement.requestPointerLock(); r && r.catch && r.catch(() => {}); } catch (e) {} };
+function start() {
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  reset(); playing = true; paused = false; keys = {};
+  $('title').style.display = $('end').style.display = 'none';
+  say('잔해 상자를 열고, 나무와 돌을 모아 밤을 준비하십시오.', 6); lock();
+}
+$('start').onclick = start; $('again').onclick = start;
+const look = (dx, dy, k) => { S.yaw -= dx * k; S.pitch = Math.max(-1.3, Math.min(1.3, S.pitch - dy * k)); };
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  const n = /^Digit([1-6])$/.exec(e.code); if (n) craft(n[1] - 1);
+  if (e.code === 'KeyP' && playing) { paused = !paused; say(paused ? '일시정지: P를 눌러 계속' : '', paused ? 9999 : 1); if (paused) document.exitPointerLock && document.exitPointerLock(); }
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('blur', () => { keys = {}; joy = { x: 0, y: 0 }; });
+const cv = renderer.domElement;
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  if (!playing) return;
+  if (document.pointerLockElement === cv) return act();
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+  cv.setPointerCapture(e.pointerId); lock();
+});
+cv.addEventListener('pointermove', e => {
+  if (!playing || paused) return;
+  if (document.pointerLockElement === cv) return look(e.movementX, e.movementY, .0023);
+  if (!drag || drag.id !== e.pointerId) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); look(dx, dy, .005);
+});
+cv.addEventListener('pointerup', e => { if (drag && drag.id === e.pointerId) { if (drag.moved < 6 && !touch) act(); drag = null; } });
+cv.addEventListener('pointercancel', () => drag = null);
+const stick = $('stick'), knob = $('knob');
+let sid = null;
+const move = e => {
+  if (e.pointerId !== sid) return;
+  const r = stick.getBoundingClientRect();
+  let x = (e.clientX - r.left - 60) / 45, y = (e.clientY - r.top - 60) / 45, l = Math.hypot(x, y);
+  if (l > 1) { x /= l; y /= l; }
+  joy = { x, y }; knob.style.transform = `translate(${x * 35}px,${y * 35}px)`;
+};
+stick.onpointerdown = e => { sid = e.pointerId; stick.setPointerCapture(sid); move(e); };
+stick.onpointermove = move;
+stick.onpointerup = stick.onpointercancel = () => { sid = null; joy = { x: 0, y: 0 }; knob.style.transform = ''; };
+for (const [id, k] of [['tuse', 'use'], ['trun', 'run']]) {
+  const b = $(id);
+  b.onpointerdown = e => { b.setPointerCapture(e.pointerId); keys[k] = true; };
+  b.onpointerup = b.onpointercancel = () => keys[k] = false;
+}
+if (touch) $('craft').style.bottom = '6px';
+
+reset();
+window.ashwood = { get S() { return S; }, get objs() { return objs; }, get monsters() { return monsters; }, craft, act, update, target };
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
